@@ -125,6 +125,26 @@ impl Track {
         }
     }
 
+    pub fn checkpoints(&self) -> impl Iterator<Item = (&WorldCoords, &WorldCoords)> + Clone {
+        let inner_border = self.inner_border();
+        let outer_border = self.outer_border();
+        inner_border
+            .vertices()
+            .iter()
+            .zip(outer_border.vertices().iter())
+    }
+
+    pub fn valid_checkpoints(
+        &self,
+        progression: &PlayerProgression,
+        max_skippable_checkpoints: usize,
+    ) -> impl Iterator<Item = (&WorldCoords, &WorldCoords)> {
+        self.checkpoints()
+            .cycle()
+            .skip(progression.last_checkpoint_idx)
+            .take(max_skippable_checkpoints)
+    }
+
     pub fn inner_border(&self) -> &WorldPolygon {
         &self.inner_border
     }
@@ -562,6 +582,8 @@ pub struct GameConfig {
     pub car_config: CarConfig,
     pub track_width: f32,
     pub dt: f32,
+    pub max_skippable_track_portion: f32,
+    pub n_laps_to_win: usize,
 }
 
 impl Default for GameConfig {
@@ -571,16 +593,55 @@ impl Default for GameConfig {
             car_config: CarConfig::default(),
             track_width: PATH_WIDTH,
             dt: DT,
+            max_skippable_track_portion: MAX_SKIPPABLE_TRACK_PORTION,
+            n_laps_to_win: N_LAPS_TO_WIN,
         }
+    }
+}
+
+#[derive(Debug)]
+pub struct PlayerProgression {
+    lap_count: usize,
+    last_checkpoint_idx: usize, // latest claimed checkpoint
+    won: bool,
+}
+
+impl PlayerProgression {
+    pub fn lap_count(&self) -> usize {
+        self.lap_count
+    }
+
+    pub fn last_checkpoint_idx(&self) -> usize {
+        self.last_checkpoint_idx
+    }
+
+    pub(crate) fn set_last_checkpoint_idx(&mut self, idx: usize) {
+        self.last_checkpoint_idx = idx;
+    }
+
+    pub(crate) fn increment_lap_count(&mut self) {
+        self.lap_count += 1;
+    }
+
+    pub fn won(&self) -> bool {
+        self.won
+    }
+
+    pub(crate) fn set_won(&mut self, won: bool) {
+        self.won = won;
     }
 }
 
 pub struct Game {
     players: Vec<Player>,
+    player_progressions: Vec<PlayerProgression>,
     track: Track,
     seed: Option<u64>,
     game_tick: u32,
     dt: f32,
+    n_checkpoints_per_lap: usize,
+    n_laps_to_win: usize,
+    max_skippable_checkpoints: usize,
 }
 
 impl Game {
@@ -598,6 +659,12 @@ impl Game {
 
         let track: Track = Track::from_path(path, game_config.track_width);
 
+        let max_skippable_checkpoints: usize = (game_config.max_skippable_track_portion
+            * track.bezier_path().coords.len() as f32)
+            .round() as usize;
+
+        let n_checkpoints_per_lap = track.checkpoints().count();
+
         let players = (0..n_players)
             .map(|_| Player {
                 car: Car::init(
@@ -612,18 +679,30 @@ impl Game {
             })
             .collect();
 
+        let player_progressions = (0..n_players)
+            .map(|_| PlayerProgression {
+                lap_count: 0,
+                last_checkpoint_idx: 0,
+                won: false,
+            })
+            .collect();
+
         Self {
             players,
+            player_progressions,
             track,
             seed: game_seed,
             game_tick: 0,
             dt: game_config.dt,
+            n_checkpoints_per_lap,
+            max_skippable_checkpoints,
+            n_laps_to_win: game_config.n_laps_to_win,
         }
     }
 
     pub fn update(&mut self) {
         // Apply player input to the car's acceleration
-        for player in &mut self.players {
+        for (player, progress) in self.players.iter_mut().zip(&mut self.player_progressions) {
             let decision = &player.decision;
             let joystick_direction = decision.direction;
             let acceleration_pressed = decision.accelerate;
@@ -635,7 +714,37 @@ impl Game {
                 &self.track,
                 self.dt,
             );
+
+            // Update the player's progression
+            let valid_checkpoints = self
+                .track
+                .valid_checkpoints(progress, self.max_skippable_checkpoints);
+
+            let mut updated_last_checkpoint_idx = None;
+
+            // Check if the car intersects any of the valid checkpoints
+            for (i, (inner, outer)) in valid_checkpoints.enumerate() {
+                if car.as_rect_polygon().intersects_segment(*inner, *outer) {
+                    updated_last_checkpoint_idx = Some(progress.last_checkpoint_idx + i);
+                } else if updated_last_checkpoint_idx.is_some() {
+                    // If the car intersected a checkpoint, but now it doesn't, we break early
+                    // and update the last_checkpoint_idx to the last intersected checkpoint
+                    break;
+                }
+            }
+
+            if let Some(new_last_checkpoint_idx) = updated_last_checkpoint_idx {
+                progress.set_last_checkpoint_idx(new_last_checkpoint_idx);
+
+                if progress.last_checkpoint_idx / self.n_checkpoints_per_lap > progress.lap_count {
+                    progress.increment_lap_count();
+                    if progress.lap_count() >= self.n_laps_to_win {
+                        progress.set_won(true);
+                    }
+                }
+            }
         }
+
         self.game_tick += 1;
     }
 
@@ -657,5 +766,9 @@ impl Game {
 
     pub fn track(&self) -> &Track {
         &self.track
+    }
+
+    pub fn player_progressions(&self) -> &Vec<PlayerProgression> {
+        &self.player_progressions
     }
 }

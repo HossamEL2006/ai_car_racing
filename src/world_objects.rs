@@ -360,6 +360,46 @@ impl WorldPolygon {
         inside
     }
 
+    pub fn intersects_segment(&self, p1: WorldCoords, p2: WorldCoords) -> bool {
+        fn segments_intersect(
+            p1: WorldCoords,
+            p2: WorldCoords,
+            p3: WorldCoords,
+            p4: WorldCoords,
+        ) -> bool {
+            let d1 = (p4.x.0 - p3.x.0) * (p1.y.0 - p3.y.0) - (p4.y.0 - p3.y.0) * (p1.x.0 - p3.x.0);
+            let d2 = (p4.x.0 - p3.x.0) * (p2.y.0 - p3.y.0) - (p4.y.0 - p3.y.0) * (p2.x.0 - p3.x.0);
+            let d3 = (p2.x.0 - p1.x.0) * (p3.y.0 - p1.y.0) - (p2.y.0 - p1.y.0) * (p3.x.0 - p1.x.0);
+            let d4 = (p2.x.0 - p1.x.0) * (p4.y.0 - p1.y.0) - (p2.y.0 - p1.y.0) * (p4.x.0 - p1.x.0);
+
+            if ((d1 > 0.) && (d2 < 0.) || (d1 < 0.) && (d2 > 0.))
+                && ((d3 > 0.) && (d4 < 0.) || (d3 < 0.) && (d4 > 0.))
+            {
+                return true;
+            }
+
+            false
+        }
+
+        let n: usize = self.vertices.len();
+        if n < 2 {
+            return false;
+        }
+        if n == 2 {
+            return segments_intersect(self.vertices[0], self.vertices[1], p1, p2);
+        }
+        let mut j: usize = n - 1;
+        for i in 0..n {
+            let pi: WorldCoords = self.vertices[i];
+            let pj: WorldCoords = self.vertices[j];
+            if segments_intersect(pi, pj, p1, p2) {
+                return true;
+            }
+            j = i;
+        }
+        false
+    }
+
     pub fn as_graphic(&self, filled: bool, color: Color) -> WorldPolygonGraphic {
         WorldPolygonGraphic {
             polygon: self.clone(),

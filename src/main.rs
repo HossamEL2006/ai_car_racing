@@ -561,11 +561,12 @@ fn run_human_playable_game() {
             println!();
         }
 
+        println!("{:?}", game.player_progressions()[0]);
         // println!("{}", texture_cache.len());
     }
 }
 
 pub fn main() {
-    // run_human_playable_game();
-    run_neuroevolution_training();
+    run_human_playable_game();
+    // run_neuroevolution_training();
 }

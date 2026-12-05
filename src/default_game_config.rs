@@ -5,6 +5,9 @@ pub const STDEV_SUBANCHOR_ANGLE_DEV: f32 = (360. / N_ANCHORS as f32) / 3.0;
 pub const POINTS_PER_BEZIER_CURVE: usize = 25;
 pub const PATH_WIDTH: f32 = 15.0;
 
+pub const MAX_SKIPPABLE_TRACK_PORTION: f32 = 0.4;
+pub const N_LAPS_TO_WIN: usize = 3;
+
 pub const CAR_LENGTH: f32 = 5.0; // in meters
 pub const CAR_WIDTH: f32 = 2.0; // in meters
 

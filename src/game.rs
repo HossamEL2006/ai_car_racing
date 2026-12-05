@@ -1,4 +1,5 @@
 use crate::default_game_config::*;
+use crate::game_window_config::CAR_PRETTY_RENDER;
 use crate::{
     utils::parse_color,
     world_objects::{Meter, WorldCoords, WorldPolygon, WorldVector},
@@ -9,6 +10,7 @@ use sdl3::pixels::Color;
 use std::{f32, iter};
 use svg::{node::element::tag, parser};
 
+#[derive(Clone)]
 pub(crate) struct Path {
     pub coords: Vec<WorldCoords>,
     pub starting_point: WorldCoords,
@@ -162,6 +164,7 @@ impl Track {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct BezierPathConfig {
     pub center: WorldCoords,
     pub n_anchors: usize,
@@ -337,6 +340,7 @@ impl BezierPathConfig {
     }
 }
 
+#[derive(Clone)]
 pub struct CarConfig {
     pub length: Meter,
     pub width: Meter,
@@ -382,7 +386,9 @@ impl Car {
             curr_friction_factor: car_config.friction_factor,
             car_polys: Vec::new(),
         };
-        car.car_polys = car.load_svg();
+        if CAR_PRETTY_RENDER {
+            car.car_polys = car.load_svg();
+        }
         car
     }
 
@@ -558,6 +564,7 @@ impl Player {
     }
 }
 
+#[derive(Clone)]
 pub enum PathConfig {
     Random {
         path_config: BezierPathConfig,
@@ -577,6 +584,7 @@ impl Default for PathConfig {
     }
 }
 
+#[derive(Clone)]
 pub struct GameConfig {
     pub path_config: PathConfig,
     pub car_config: CarConfig,

@@ -1,25 +1,220 @@
 use crate::{
     default_game_config::{ENGINE_ACCELERATION, FRICTION_FACTOR, THEORETICAL_MAX_SPEED},
-    game::{Game, GameConfig, PlayerDecision},
+    game::{Game, GameConfig, Player, PlayerDecision},
     screen_graphic::TextFont,
     texture_cache::{HashableGraphicProps, TextureCache},
-    world_graphic::{WorldGraphic, WorldVectorGraphic},
-    world_objects::{Camera, Meter, WorldCoords, WorldPolygon, WorldVector},
+    world_objects::{Camera, WorldCoords, WorldPolygon, WorldVector},
 };
 use ndarray::Array2;
 use ndarray_rand::{RandomExt, rand_distr::StandardNormal};
-use sdl3::{event::Event, keyboard::Keycode, pixels::Color, ttf, video::Window};
-use std::time::{self, Duration};
+use sdl3::{event::Event, keyboard::Keycode, ttf, video::Window};
+use std::time::{self};
 
 const NN_ARCHITECTURE: [usize; 4] = [14, 20, 20, 5];
 
 const SCREEN_WIDTH: u32 = 1600;
 const SCREEN_HEIGHT: u32 = 900;
 
+const N_PLAYERS: usize = 1000;
+
+struct TrainingProcess {
+    game_config: GameConfig,
+    game: Game,
+    nns: Vec<NeuralNetwork>,
+    game_ticks_per_generation: usize,
+    generation: usize,
+}
+
+impl TrainingProcess {
+    fn new(n_players: usize, game_config: GameConfig) -> Self {
+        let game = Game::init_game(n_players, game_config.clone());
+        let nns = (0..n_players)
+            .map(|_| NeuralNetwork::random_normal(&NN_ARCHITECTURE))
+            .collect::<Vec<_>>();
+        Self {
+            game,
+            game_config,
+            nns,
+            game_ticks_per_generation: 60 * 3,
+            generation: 0,
+        }
+    }
+
+    fn init_new_game(&mut self) {
+        self.game = Game::init_game(N_PLAYERS, self.game_config.clone());
+    }
+
+    fn set_game_config(&mut self, game_config: GameConfig) {
+        self.game_config = game_config;
+    }
+
+    fn set_game_ticks_per_generation(&mut self, ticks: usize) {
+        self.game_ticks_per_generation = ticks;
+    }
+
+    fn get_player_input_vector(&self, player: &Player) -> Array2<f32> {
+        let mut input = Array2::<f32>::zeros((1, NN_ARCHITECTURE[0]));
+
+        input[[0, 0]] = THEORETICAL_MAX_SPEED.recip() * player.car().velocity().norm().value();
+
+        let car_acc = player.car().acceleration();
+        let car_dir = player.car().direction().normalized();
+        let acc_relative_x = car_acc.dot(&car_dir);
+        let car_orthogonal_dir = car_dir.orthogonal();
+        let acc_relative_y = car_acc.dot(&car_orthogonal_dir);
+        input[[0, 1]] = acc_relative_x.value() / ENGINE_ACCELERATION;
+        input[[0, 2]] = acc_relative_y.value() / ENGINE_ACCELERATION;
+        input[[0, 3]] = player.car().curr_friction_factor() / (6. * FRICTION_FACTOR);
+
+        let n_angles = 10;
+
+        for i in 0..n_angles {
+            let angle = 2.0 * std::f32::consts::PI * (i as f32) / (n_angles as f32);
+            let car_dir = player.car().direction();
+            let ray_dir = car_dir.rotated(angle);
+
+            let intersection = get_first_intersection(
+                &player.car().coords(),
+                &ray_dir,
+                &[
+                    self.game.track().inner_border(),
+                    self.game.track().outer_border(),
+                ],
+            );
+            let distance = intersection.map(|intersection_point| {
+                let vec = intersection_point - player.car().coords();
+                // debug_vectors[id]
+                //     .push(vec.as_graphic(player.car().coords(), Color::RGB(200, 0, 0)));
+                vec.norm().value()
+            });
+            input[[0, 4 + i]] = distance.map(|x| x / 60.).unwrap_or(10.);
+        }
+
+        input
+    }
+
+    fn get_player_decision_from_nn_output(
+        &self,
+        player: &Player,
+        nn_output: &Array2<f32>,
+    ) -> PlayerDecision {
+        let accelerate = nn_output[[0, 0]] > 0.5;
+        let pos_x_acceleration = nn_output[[0, 1]];
+        let neg_x_acceleration = nn_output[[0, 2]];
+        let pos_y_acceleration = nn_output[[0, 3]];
+        let neg_y_acceleration = nn_output[[0, 4]];
+        let x_acceleration = pos_x_acceleration - neg_x_acceleration;
+        let y_acceleration = pos_y_acceleration - neg_y_acceleration;
+
+        let car_dir = player.car().direction().normalized();
+        let car_orthogonal_dir = car_dir.orthogonal();
+
+        PlayerDecision {
+            direction: x_acceleration * car_dir + y_acceleration * car_orthogonal_dir,
+            accelerate,
+        }
+    }
+
+    fn get_player_decisions(&self) -> [PlayerDecision; N_PLAYERS] {
+        let mut player_decisions: [PlayerDecision; N_PLAYERS] = [PlayerDecision {
+            direction: WorldVector::zero(),
+            accelerate: false,
+        }; N_PLAYERS];
+
+        for (id, player) in self.game.players().iter().enumerate() {
+            let input = self.get_player_input_vector(player);
+            let output = self.nns[id].forward(&input);
+            player_decisions[id] = self.get_player_decision_from_nn_output(player, &output);
+        }
+
+        player_decisions
+    }
+
+    fn run_generation_tick(&mut self) {
+        // runs a single iteration (game tick) of the current generation
+        let player_decisions = self.get_player_decisions();
+        for (id, player) in self.game.mut_players().iter_mut().enumerate() {
+            player.make_decision(player_decisions[id]);
+        }
+        self.game.update();
+    }
+
+    fn run_generation(&mut self) {
+        println!(
+            "Running generation. Ticks: {} game ticks",
+            self.game_ticks_per_generation - self.game.game_tick() as usize
+        );
+        for _ in 0..(self.game_ticks_per_generation - self.game.game_tick() as usize) {
+            self.run_training_iteration();
+        }
+    }
+
+    fn run_training_iteration(&mut self) {
+        self.run_generation_tick();
+        if self.game.game_tick() == self.game_ticks_per_generation as u32 {
+            println!(
+                "Generation {} completed. Best score: {}.",
+                self.generation,
+                self.game
+                    .player_progressions()
+                    .iter()
+                    .map(|progression| progression.last_checkpoint_idx())
+                    .max()
+                    .unwrap_or(0)
+            );
+            self.init_new_generation();
+        }
+    }
+
+    fn select_best_nns(&self, n_to_select: usize) -> Vec<NeuralNetwork> {
+        let mut nn_scores: Vec<(usize, f32)> = self
+            .game
+            .player_progressions()
+            .iter()
+            .enumerate()
+            .map(|(id, progression)| (id, progression.last_checkpoint_idx() as f32))
+            .collect();
+
+        nn_scores.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+
+        nn_scores
+            .iter()
+            .take(n_to_select)
+            .map(|(id, _)| self.nns[*id].clone())
+            .collect()
+    }
+
+    fn init_new_generation(&mut self) {
+        // Initialize a new generation of neural networks
+        let n_to_select = N_PLAYERS / 10;
+        let best_nns = self.select_best_nns(n_to_select);
+        let n_nns_to_add = N_PLAYERS - n_to_select;
+        let nns_to_add: Vec<NeuralNetwork> = (0..n_nns_to_add)
+            .map(|idx| {
+                let parent_nn = &best_nns[idx % n_to_select];
+                let mut new_nn = parent_nn.clone();
+                new_nn.mutate(0.1);
+                new_nn
+            })
+            .collect();
+
+        self.nns = best_nns.into_iter().chain(nns_to_add).collect();
+        self.init_new_game();
+        self.set_game_ticks_per_generation(self.game_ticks_per_generation + 60);
+        self.generation += 1;
+
+        println!(
+            "Generation {} initialized ({} game ticks).",
+            self.generation, self.game_ticks_per_generation
+        );
+    }
+}
+
 fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
 }
 
+#[derive(Clone)]
 struct NeuralNetwork {
     layers: Vec<Array2<f32>>,
 }
@@ -41,9 +236,39 @@ impl NeuralNetwork {
         }
         output
     }
+
+    fn mutate(&mut self, mutation_rate: f32) {
+        for layer in &mut self.layers {
+            layer.mapv_inplace(|x| {
+                if rand::random::<f32>() < mutation_rate {
+                    x + rand::random::<f32>() * 2.0 - 1.0 // Add a random value between -1 and 1
+                } else {
+                    x
+                }
+            });
+        }
+    }
 }
 
 pub fn run_neuroevolution_training() {
+    // Initialize the game and neural networks for the players
+    let game_config = GameConfig {
+        max_skippable_track_portion: 0.1,
+        ..Default::default()
+    };
+    let game_fps = game_config.dt.recip();
+    let mut training_process = TrainingProcess::new(N_PLAYERS, game_config);
+
+    let camera = Camera::new(SCREEN_WIDTH, SCREEN_HEIGHT, WorldCoords::origin(), 2);
+    let mut moving_camera = Camera::new(SCREEN_WIDTH, SCREEN_HEIGHT, WorldCoords::origin(), 6);
+
+    // pretraining
+    // for generation in 0..20 {
+    //     println!("Starting generation {}", generation + 1);
+    //     training_process.run_generation();
+    // }
+
+    // Initialize rendering context and tools
     let sdl_context: sdl3::Sdl = sdl3::init().unwrap();
     let video_subsystem: sdl3::VideoSubsystem = sdl_context.video().unwrap();
     let window: Window = video_subsystem
@@ -63,18 +288,6 @@ pub fn run_neuroevolution_training() {
         "Basic-Regular",
     );
 
-    // Initialize the game and neural networks for the players
-    const N_PLAYERS: usize = 100;
-    let game_config = GameConfig::default();
-    let game_fps = game_config.dt.recip();
-    let mut game: Game = Game::init_game(N_PLAYERS, game_config);
-    let nns = (0..N_PLAYERS)
-        .map(|_| NeuralNetwork::random_normal(&NN_ARCHITECTURE))
-        .collect::<Vec<_>>();
-
-    let camera = Camera::new(SCREEN_WIDTH, SCREEN_HEIGHT, WorldCoords::origin(), 2);
-    let mut moving_camera = Camera::new(SCREEN_WIDTH, SCREEN_HEIGHT, WorldCoords::origin(), 6);
-
     'running: loop {
         let time: time::Instant = time::Instant::now();
 
@@ -92,78 +305,22 @@ pub fn run_neuroevolution_training() {
             }
         }
 
-        let mut player_decisions: [PlayerDecision; N_PLAYERS] = [PlayerDecision {
-            direction: WorldVector::zero(),
-            accelerate: false,
-        }; N_PLAYERS];
+        training_process.run_training_iteration();
 
-        let mut debug_vectors: Vec<WorldVectorGraphic> = Vec::new();
+        let game = &mut training_process.game;
 
-        for (id, player) in game.players().iter().enumerate() {
-            let mut input = Array2::<f32>::zeros((1, NN_ARCHITECTURE[0]));
-
-            input[[0, 0]] = THEORETICAL_MAX_SPEED.recip() * player.car().velocity().norm().value();
-
-            let car_acc = player.car().acceleration();
-            let car_dir = player.car().direction().normalized();
-            let acc_relative_x = car_acc.dot(&car_dir);
-            let car_orthogonal_dir = car_dir.orthogonal();
-            let acc_relative_y = car_acc.dot(&car_orthogonal_dir);
-            input[[0, 1]] = acc_relative_x.value() / ENGINE_ACCELERATION;
-            input[[0, 2]] = acc_relative_y.value() / ENGINE_ACCELERATION;
-            input[[0, 3]] = player.car().curr_friction_factor() / (6. * FRICTION_FACTOR);
-
-            let n_angles = 10;
-
-            for i in 0..n_angles {
-                let angle = 2.0 * std::f32::consts::PI * (i as f32) / (n_angles as f32);
-                let car_dir = player.car().direction();
-                let ray_dir = car_dir.rotated(angle);
-
-                let intersection = get_first_intersection(
-                    &player.car().coords(),
-                    &ray_dir,
-                    &[game.track().inner_border(), game.track().outer_border()],
-                );
-                let distance = intersection.map(|intersection_point| {
-                    let vec = intersection_point - player.car().coords();
-                    debug_vectors
-                        .push(vec.as_graphic(player.car().coords(), Color::RGB(200, 0, 0)));
-                    vec.norm().value()
-                });
-                input[[0, 4 + i]] = distance.map(|x| x / 60.).unwrap_or(10.);
-            }
-
-            let output = nns[id].forward(&input);
-
-            let accelerate = output[[0, 0]] > 0.5;
-            let pos_x_acceleration = output[[0, 1]];
-            let neg_x_acceleration = output[[0, 2]];
-            let pos_y_acceleration = output[[0, 3]];
-            let neg_y_acceleration = output[[0, 4]];
-            let x_acceleration = pos_x_acceleration - neg_x_acceleration;
-            let y_acceleration = pos_y_acceleration - neg_y_acceleration;
-
-            player_decisions[id] = PlayerDecision {
-                direction: x_acceleration * car_dir + y_acceleration * car_orthogonal_dir,
-                accelerate,
-            };
-
-            if id == 0 && game.game_tick().is_multiple_of(60) {
-                println!("\n-----------\nInput vector for player 0:");
-                for x in input.row(0) {
-                    println!("{:?}", x);
-                }
+        // select the player with the highest progression
+        let mut best_player_idx = 0;
+        let mut best_progression = game.player_progressions()[0].last_checkpoint_idx();
+        for (id, progression) in game.player_progressions().iter().enumerate() {
+            if progression.last_checkpoint_idx() > best_progression {
+                best_player_idx = id;
+                best_progression = progression.last_checkpoint_idx();
             }
         }
 
-        for (id, player) in game.mut_players().iter_mut().enumerate() {
-            player.make_decision(player_decisions[id]);
-        }
-
-        game.update();
-
-        moving_camera.set_coords(game.players()[0].car().coords());
+        // Move to best player's car position
+        moving_camera.set_coords(game.players()[best_player_idx].car().coords());
 
         game.render_onto(
             &moving_camera,
@@ -173,19 +330,19 @@ pub fn run_neuroevolution_training() {
             &text_font,
         );
 
-        for debug_vector in &debug_vectors {
-            debug_vector
-                .render_onto(&moving_camera, &mut canvas)
-                .unwrap();
-        }
+        // for debug_vector in &debug_vectors[best_player_idx] {
+        //     debug_vector
+        //         .render_onto(&moving_camera, &mut canvas)
+        //         .unwrap();
+        // }
 
         canvas.present();
 
-        let frame_duration: Duration =
-            Duration::new(0, (1_000_000_000f32 / game_fps).round() as u32);
-        if let Some(remaining_time) = frame_duration.checked_sub(time.elapsed()) {
-            std::thread::sleep(remaining_time);
-        }
+        // let frame_duration: Duration =
+        //     Duration::new(0, (1_000_000_000f32 / game_fps).round() as u32);
+        // if let Some(remaining_time) = frame_duration.checked_sub(time.elapsed()) {
+        //     std::thread::sleep(remaining_time);
+        // }
 
         // println!("FPS: {}", 1_000_000 / time.elapsed().as_micros());
     }

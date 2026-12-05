@@ -13,6 +13,7 @@ pub const JOYSTICK_INNER_RADIUS: f32 = 50.;
 pub const JOYSTICK_OUTER_RADIUS: f32 = 100.;
 
 // const CIRCUIT_DEBUG: bool = false;
-pub const MOUVEMENT_DEBUG: bool = true;
+pub const MOUVEMENT_DEBUG: bool = false;
+pub const CAR_PRETTY_RENDER: bool = false;
 
 pub const VSYNC: bool = true;

@@ -1,4 +1,4 @@
-use crate::game_window_config::MOUVEMENT_DEBUG;
+use crate::game_window_config::{CAR_PRETTY_RENDER, MOUVEMENT_DEBUG};
 use crate::{
     game::{Car, Game, Path},
     screen_graphic::{CacheableScreenGraphic, TextFont, TextGUI},
@@ -206,11 +206,19 @@ impl Game {
         // }
 
         for player in self.players() {
-            failed_rendering |= player
-                .car()
-                .pretty_render(camera, canvas)
-                .map_err(|e| eprintln!("Failed to render the car: {:?}", e))
-                .is_err();
+            if CAR_PRETTY_RENDER {
+                failed_rendering |= player
+                    .car()
+                    .pretty_render(camera, canvas)
+                    .map_err(|e| eprintln!("Failed to render the car: {:?}", e))
+                    .is_err();
+            } else {
+                failed_rendering |= player
+                    .car()
+                    .render_rect(camera, canvas)
+                    .map_err(|e| eprintln!("Failed to render the car: {:?}", e))
+                    .is_err();
+            }
         }
 
         if MOUVEMENT_DEBUG {

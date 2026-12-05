@@ -5,6 +5,7 @@ use crate::{
     texture_cache::{HashableGraphicProps, TextureCache},
     world_objects::{Camera, WorldCoords, WorldPolygon, WorldVector},
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ndarray::Array2;
 use ndarray_rand::{RandomExt, rand_distr::StandardNormal};
 use sdl3::{event::Event, keyboard::Keycode, ttf, video::Window};
@@ -216,7 +217,7 @@ fn sigmoid(x: f32) -> f32 {
 
 #[derive(Clone)]
 struct NeuralNetwork {
-    layers: Vec<Array2<f32>>,
+    layers: Vec<Array2<f32>>, // TODO: Add biases as well
 }
 
 impl NeuralNetwork {
@@ -247,6 +248,62 @@ impl NeuralNetwork {
                 }
             });
         }
+    }
+
+    fn as_ascii(&self) -> String {
+        let mut ascii_representation = String::new();
+
+        // extract the architecture of the neural network
+        let mut architecture: Vec<String> = self
+            .layers
+            .iter()
+            .map(|layer| layer.shape()[0].to_string())
+            .collect();
+        // FIX: also store the output size of the last layer
+        if let Some(last) = self.layers.last() {
+            architecture.push(last.shape()[1].to_string());
+        }
+        ascii_representation.push_str(&architecture.join(":"));
+
+        // extract a vector of bytes of each layer
+        let bytes = self
+            .layers
+            .iter()
+            .flat_map(|layer| layer.iter().flat_map(|&weight| weight.to_le_bytes()))
+            .collect::<Vec<u8>>();
+
+        // convert the bytes to a base64 string
+        let base64_string: String = STANDARD.encode(&bytes);
+        ascii_representation.push_str(&format!(":{}", base64_string));
+
+        ascii_representation
+    }
+
+    fn from_ascii(ascii: &str) -> Self {
+        let parts: Vec<&str> = ascii.split(':').collect();
+        let architecture: Vec<usize> = parts[0..parts.len() - 1]
+            .iter()
+            .map(|&s| s.parse::<usize>().unwrap())
+            .collect();
+        let base64_string = parts.last().unwrap();
+        let bytes = STANDARD.decode(base64_string).unwrap();
+
+        let mut layers = Vec::new();
+        let mut offset = 0;
+        for window in architecture.windows(2) {
+            let layer_size = window[0] * window[1];
+            let layer_bytes = &bytes[offset..offset + layer_size * 4];
+            let layer_weights: Vec<f32> = layer_bytes
+                .chunks_exact(4)
+                .map(|chunk| f32::from_le_bytes(chunk.try_into().unwrap()))
+                .collect();
+            let layer_array =
+                Array2::from_shape_vec((window[0], window[1]), layer_weights).unwrap();
+            layers.push(layer_array);
+            offset += layer_size * 4;
+        }
+
+        Self { layers }
     }
 }
 

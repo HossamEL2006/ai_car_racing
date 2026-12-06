@@ -1,6 +1,7 @@
 use crate::{
     default_game_config::{ENGINE_ACCELERATION, FRICTION_FACTOR, THEORETICAL_MAX_SPEED},
     game::{Game, GameConfig, Player, PlayerDecision},
+    pre_trained::*,
     screen_graphic::TextFont,
     texture_cache::{HashableGraphicProps, TextureCache},
     world_objects::{Camera, WorldCoords, WorldPolygon, WorldVector},
@@ -8,8 +9,13 @@ use crate::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ndarray::Array2;
 use ndarray_rand::{RandomExt, rand_distr::StandardNormal};
-use sdl3::{event::Event, keyboard::Keycode, ttf, video::Window};
-use std::time::{self};
+use sdl3::{
+    event::Event,
+    keyboard::Keycode::{self},
+    ttf,
+    video::Window,
+};
+use std::time::{self, Duration};
 
 const NN_ARCHITECTURE: [usize; 4] = [14, 20, 20, 5];
 
@@ -24,6 +30,8 @@ struct TrainingProcess {
     nns: Vec<NeuralNetwork>,
     game_ticks_per_generation: usize,
     generation: usize,
+    winners_history_generations: usize,
+    winners_history: Vec<Vec<NeuralNetwork>>,
 }
 
 impl TrainingProcess {
@@ -38,6 +46,8 @@ impl TrainingProcess {
             nns,
             game_ticks_per_generation: 60 * 3,
             generation: 0,
+            winners_history_generations: 3,
+            winners_history: Vec::new(),
         }
     }
 
@@ -153,15 +163,26 @@ impl TrainingProcess {
     fn run_training_iteration(&mut self) {
         self.run_generation_tick();
         if self.game.game_tick() == self.game_ticks_per_generation as u32 {
+            let best_score = self
+                .game
+                .player_progressions()
+                .iter()
+                .map(|progression| progression.last_checkpoint_idx())
+                .max()
+                .unwrap_or(0);
+            let best_nn = self
+                .game
+                .player_progressions()
+                .iter()
+                .enumerate()
+                .max_by_key(|(_, progression)| progression.last_checkpoint_idx())
+                .map(|(id, _)| &self.nns[id])
+                .unwrap();
             println!(
-                "Generation {} completed. Best score: {}.",
+                "Generation {} completed. Best score: {}, performed by:\n{}",
                 self.generation,
-                self.game
-                    .player_progressions()
-                    .iter()
-                    .map(|progression| progression.last_checkpoint_idx())
-                    .max()
-                    .unwrap_or(0)
+                best_score,
+                best_nn.as_ascii()
             );
             self.init_new_generation();
         }
@@ -189,17 +210,30 @@ impl TrainingProcess {
         // Initialize a new generation of neural networks
         let n_to_select = N_PLAYERS / 10;
         let best_nns = self.select_best_nns(n_to_select);
-        let n_nns_to_add = N_PLAYERS - n_to_select;
+        self.nns = best_nns.clone();
+        self.winners_history.push(best_nns);
+        if self.winners_history.len() > self.winners_history_generations {
+            self.winners_history.remove(0);
+        }
+        self.nns.extend(
+            self.winners_history
+                .clone()
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>(),
+        );
+
+        let n_nns_to_add = N_PLAYERS - self.nns.len();
         let nns_to_add: Vec<NeuralNetwork> = (0..n_nns_to_add)
             .map(|idx| {
-                let parent_nn = &best_nns[idx % n_to_select];
+                let parent_nn = &self.nns[idx % self.nns.len()];
                 let mut new_nn = parent_nn.clone();
                 new_nn.mutate(0.1);
                 new_nn
             })
             .collect();
 
-        self.nns = best_nns.into_iter().chain(nns_to_add).collect();
+        self.nns.extend(nns_to_add);
         self.init_new_game();
         self.set_game_ticks_per_generation(self.game_ticks_per_generation + 60);
         self.generation += 1;
@@ -319,11 +353,10 @@ pub fn run_neuroevolution_training() {
     let camera = Camera::new(SCREEN_WIDTH, SCREEN_HEIGHT, WorldCoords::origin(), 2);
     let mut moving_camera = Camera::new(SCREEN_WIDTH, SCREEN_HEIGHT, WorldCoords::origin(), 6);
 
-    // pretraining
-    // for generation in 0..20 {
-    //     println!("Starting generation {}", generation + 1);
-    //     training_process.run_generation();
-    // }
+    // inject a generation 25 winner neural network to skip early training process
+    training_process.nns[0] = NeuralNetwork::from_ascii(GEN_25_WINNER);
+    training_process.nns[1] = NeuralNetwork::from_ascii(GEN_75_WINNER);
+    training_process.nns[2] = NeuralNetwork::from_ascii(GEN_105_WINNER);
 
     // Initialize rendering context and tools
     let sdl_context: sdl3::Sdl = sdl3::init().unwrap();

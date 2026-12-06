@@ -3,6 +3,7 @@ mod game;
 mod game_graphic;
 mod game_window_config;
 mod neuroevolution;
+mod pre_trained;
 mod screen_graphic;
 mod texture_cache;
 mod utils;

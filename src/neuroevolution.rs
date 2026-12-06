@@ -30,6 +30,8 @@ const THR_PLACE_COLOR: Color = Color::RGB(126, 89, 32);
 const LATEST_GEN_WINNERS_COLOR: Color = Color::RGB(0, 255, 0);
 const OTHER_GEN_WINNERS_COLOR: Color = Color::RGB(0, 0, 255);
 const DISPLAYLESS_TRAINING: bool = false;
+const WINNER_HISTORY_GENERATIONS: usize = 3;
+const TICK_EXTENSION_PER_GENERATION: usize = 30;
 
 struct TrainingProcess {
     game_config: GameConfig,
@@ -54,9 +56,77 @@ impl TrainingProcess {
             nns,
             game_ticks_per_generation: 60 * 5,
             generation: 0,
-            winners_history_generations: 3,
+            winners_history_generations: WINNER_HISTORY_GENERATIONS,
             winners_history: Vec::new(),
             log_file_path: None,
+        }
+    }
+
+    fn continue_from_log(n_players: usize, game_config: GameConfig, log_file_path: &str) -> Self {
+        // Set the nns to be the winners from the last self.winners_history_generations generations
+        // in the log file
+        // loop the file in reverse and read the last self.winners_history_generations generations
+        let mut winners_history: Vec<Vec<NeuralNetwork>> = vec![Vec::new()];
+        let mut rev_generation = 0;
+        let mut next_generation = None;
+        for line in std::fs::read_to_string(log_file_path)
+            .unwrap()
+            .lines()
+            .rev()
+        {
+            if line.starts_with("Generation") {
+                rev_generation += 1;
+                if rev_generation >= WINNER_HISTORY_GENERATIONS {
+                    break;
+                }
+                winners_history.push(Vec::new());
+                if next_generation.is_none() {
+                    next_generation = Some(
+                        line.split_whitespace()
+                            .nth(1)
+                            .unwrap()
+                            .parse::<usize>()
+                            .unwrap()
+                            + 1,
+                    );
+                }
+            } else if !line.trim().is_empty() {
+                let nn = NeuralNetwork::from_ascii(line);
+                winners_history.last_mut().unwrap().push(nn);
+            }
+        }
+
+        let game = Game::init_game(n_players, game_config.clone());
+
+        let mut nns = winners_history
+            .iter()
+            .flat_map(|winners| winners.clone())
+            .collect::<Vec<_>>();
+
+        if n_players < nns.len() {
+            panic!(
+                "Number of players ({}) is less than the number of winners in the log file ({})",
+                n_players,
+                nns.len()
+            );
+        }
+        // TODO: Make it so that n_players is loaded from the log file to avoid the entire OS
+        // crashing if n_players - nns.len() overflows usize (in release mode)
+        let nns_to_add = n_players - nns.len();
+        for _ in 0..nns_to_add {
+            nns.push(NeuralNetwork::random_normal(&NN_ARCHITECTURE));
+        } // TODO: Replace by a call to a function that automatically generates remainins NNs
+
+        Self {
+            game,
+            game_config,
+            nns,
+            game_ticks_per_generation: 60 * 5
+                + TICK_EXTENSION_PER_GENERATION * next_generation.unwrap_or(0),
+            generation: next_generation.unwrap_or(0),
+            winners_history_generations: WINNER_HISTORY_GENERATIONS,
+            winners_history,
+            log_file_path: Some(log_file_path.to_string()),
         }
     }
 
@@ -273,7 +343,9 @@ impl TrainingProcess {
                 self.game.mut_players()[i].mut_car().set_color(color);
             }
         }
-        self.set_game_ticks_per_generation(self.game_ticks_per_generation + 60);
+        self.set_game_ticks_per_generation(
+            self.game_ticks_per_generation + TICK_EXTENSION_PER_GENERATION,
+        );
         self.generation += 1;
 
         println!(
@@ -443,25 +515,27 @@ pub fn run_neuroevolution_training() {
         ..Default::default()
     };
     let game_fps = game_config.dt.recip();
-    let mut training_process = TrainingProcess::new(N_PLAYERS, game_config);
+    // let mut training_process = TrainingProcess::new(N_PLAYERS, game_config);
+    let mut training_process =
+        TrainingProcess::continue_from_log(N_PLAYERS, game_config, "./log/1.log");
 
     let camera = Camera::new(SCREEN_WIDTH, SCREEN_HEIGHT, WorldCoords::origin(), 2);
     let mut moving_camera = Camera::new(SCREEN_WIDTH, SCREEN_HEIGHT, WorldCoords::origin(), 6);
 
     // inject pre trained models to accelerate the training process
-    training_process.nns[0] = NeuralNetwork::from_ascii(GEN_30_WINNER);
-    training_process.nns[1] = NeuralNetwork::from_ascii(GEN_25_WINNER);
-    training_process.nns[2] = NeuralNetwork::from_ascii(GEN_50_WINNER_500_POPULATION);
-    training_process.game.mut_players()[0]
-        .mut_car()
-        .set_color(FST_PLACE_COLOR);
-    training_process.game.mut_players()[1]
-        .mut_car()
-        .set_color(SND_PLACE_COLOR);
-    training_process.game.mut_players()[2]
-        .mut_car()
-        .set_color(THR_PLACE_COLOR);
-    training_process.set_log_file_path("./log/1.log");
+    // training_process.nns[0] = NeuralNetwork::from_ascii(GEN_100_WINNER_SLOWED_TRAINING);
+    // training_process.nns[1] = NeuralNetwork::from_ascii(GEN_15_WINNER_INJECTED);
+    // training_process.nns[2] = NeuralNetwork::from_ascii(GEN_30_WINNER);
+    // training_process.game.mut_players()[0]
+    //     .mut_car()
+    //     .set_color(FST_PLACE_COLOR);
+    // training_process.game.mut_players()[1]
+    //     .mut_car()
+    //     .set_color(SND_PLACE_COLOR);
+    // training_process.game.mut_players()[2]
+    //     .mut_car()
+    //     .set_color(THR_PLACE_COLOR);
+    // training_process.set_log_file_path("./log/1.log");
 
     if DISPLAYLESS_TRAINING {
         loop {

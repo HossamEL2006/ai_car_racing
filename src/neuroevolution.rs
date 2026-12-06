@@ -12,17 +12,21 @@ use ndarray_rand::{RandomExt, rand_distr::StandardNormal};
 use sdl3::{
     event::Event,
     keyboard::Keycode::{self},
+    pixels::Color,
     ttf,
     video::Window,
 };
 use std::time::{self, Duration};
 
 const NN_ARCHITECTURE: [usize; 4] = [14, 20, 20, 5];
-
 const SCREEN_WIDTH: u32 = 1600;
 const SCREEN_HEIGHT: u32 = 900;
-
 const N_PLAYERS: usize = 1000;
+const FST_PLACE_COLOR: Color = Color::RGB(213, 176, 17);
+const SND_PLACE_COLOR: Color = Color::RGB(183, 192, 191);
+const THR_PLACE_COLOR: Color = Color::RGB(126, 89, 32);
+const LATEST_GEN_WINNERS_COLOR: Color = Color::RGB(0, 255, 0);
+const OTHER_GEN_WINNERS_COLOR: Color = Color::RGB(0, 0, 255);
 
 struct TrainingProcess {
     game_config: GameConfig,
@@ -44,7 +48,7 @@ impl TrainingProcess {
             game,
             game_config,
             nns,
-            game_ticks_per_generation: 60 * 3,
+            game_ticks_per_generation: 60 * 5,
             generation: 0,
             winners_history_generations: 3,
             winners_history: Vec::new(),
@@ -211,18 +215,13 @@ impl TrainingProcess {
         let n_to_select = N_PLAYERS / 10;
         let best_nns = self.select_best_nns(n_to_select);
         self.nns = best_nns.clone();
-        self.winners_history.push(best_nns);
-        if self.winners_history.len() > self.winners_history_generations {
-            self.winners_history.remove(0);
-        }
-        self.nns.extend(
-            self.winners_history
-                .clone()
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>(),
-        );
-
+        let old_winners: Vec<NeuralNetwork> = self
+            .winners_history
+            .iter()
+            .flat_map(|winners| winners.clone())
+            .collect();
+        let n_old_winners = old_winners.len();
+        self.nns.extend(old_winners);
         let n_nns_to_add = N_PLAYERS - self.nns.len();
         let nns_to_add: Vec<NeuralNetwork> = (0..n_nns_to_add)
             .map(|idx| {
@@ -232,9 +231,34 @@ impl TrainingProcess {
                 new_nn
             })
             .collect();
-
         self.nns.extend(nns_to_add);
+
+        // Update winners history
+        self.winners_history.push(best_nns);
+        if self.winners_history.len() > self.winners_history_generations {
+            self.winners_history.remove(0);
+        }
+
+        // Initialize a new game for the next generation
         self.init_new_game();
+        for i in 0..self.nns.len() {
+            let color: Option<Color> = if i == 0 {
+                Some(FST_PLACE_COLOR)
+            } else if i == 1 {
+                Some(SND_PLACE_COLOR)
+            } else if i == 2 {
+                Some(THR_PLACE_COLOR)
+            } else if i < n_to_select {
+                Some(LATEST_GEN_WINNERS_COLOR)
+            } else if i < n_to_select + n_old_winners {
+                Some(OTHER_GEN_WINNERS_COLOR)
+            } else {
+                None
+            };
+            if let Some(color) = color {
+                self.game.mut_players()[i].mut_car().set_color(color);
+            }
+        }
         self.set_game_ticks_per_generation(self.game_ticks_per_generation + 60);
         self.generation += 1;
 
@@ -354,9 +378,18 @@ pub fn run_neuroevolution_training() {
     let mut moving_camera = Camera::new(SCREEN_WIDTH, SCREEN_HEIGHT, WorldCoords::origin(), 6);
 
     // inject a generation 25 winner neural network to skip early training process
-    training_process.nns[0] = NeuralNetwork::from_ascii(GEN_25_WINNER);
-    training_process.nns[1] = NeuralNetwork::from_ascii(GEN_75_WINNER);
+    training_process.nns[0] = NeuralNetwork::from_ascii(GEN_170_WINNER);
+    training_process.nns[1] = NeuralNetwork::from_ascii(GEN_130_WINNER);
     training_process.nns[2] = NeuralNetwork::from_ascii(GEN_105_WINNER);
+    training_process.game.mut_players()[0]
+        .mut_car()
+        .set_color(FST_PLACE_COLOR);
+    training_process.game.mut_players()[1]
+        .mut_car()
+        .set_color(SND_PLACE_COLOR);
+    training_process.game.mut_players()[2]
+        .mut_car()
+        .set_color(THR_PLACE_COLOR);
 
     // Initialize rendering context and tools
     let sdl_context: sdl3::Sdl = sdl3::init().unwrap();

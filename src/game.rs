@@ -370,6 +370,7 @@ pub struct Car {
     pub(crate) base_friction_factor: f32,
     pub(crate) curr_friction_factor: f32,
     pub(crate) car_polys: Vec<(WorldPolygon, Color)>,
+    pub(crate) color: Option<Color>,
 }
 
 impl Car {
@@ -385,6 +386,7 @@ impl Car {
             base_friction_factor: car_config.friction_factor,
             curr_friction_factor: car_config.friction_factor,
             car_polys: Vec::new(),
+            color: None,
         };
         if CAR_PRETTY_RENDER {
             car.car_polys = car.load_svg();

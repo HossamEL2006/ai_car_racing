@@ -67,9 +67,14 @@ impl Car {
         canvas: &mut Canvas<impl RenderTarget>,
     ) -> Result<(), sdl3::Error> {
         let polygon = self.as_rect_polygon();
+        let color = self.color.unwrap_or(Color::RGB(255, 0, 0));
         polygon
-            .as_graphic(false, Color::RGB(255, 0, 0))
+            .as_graphic(false, color)
             .render_onto(camera, canvas)
+    }
+
+    pub fn set_color(&mut self, color: Color) {
+        self.color = Some(color);
     }
 
     pub(crate) fn pretty_render(

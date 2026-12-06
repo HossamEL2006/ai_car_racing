@@ -18,7 +18,7 @@ use sdl3::{
 };
 use std::time::{self, Duration};
 
-const NN_ARCHITECTURE: [usize; 4] = [14, 20, 20, 5];
+const NN_ARCHITECTURE: [usize; 4] = [20, 20, 20, 5];
 const SCREEN_WIDTH: u32 = 1600;
 const SCREEN_HEIGHT: u32 = 900;
 const N_PLAYERS: usize = 1000;
@@ -67,7 +67,8 @@ impl TrainingProcess {
         self.game_ticks_per_generation = ticks;
     }
 
-    fn get_player_input_vector(&self, player: &Player) -> Array2<f32> {
+    fn get_player_input_vector(game: &Game, player_idx: usize) -> Array2<f32> {
+        let player = &game.players()[player_idx];
         let mut input = Array2::<f32>::zeros((1, NN_ARCHITECTURE[0]));
 
         input[[0, 0]] = THEORETICAL_MAX_SPEED.recip() * player.car().velocity().norm().value();
@@ -91,10 +92,7 @@ impl TrainingProcess {
             let intersection = get_first_intersection(
                 &player.car().coords(),
                 &ray_dir,
-                &[
-                    self.game.track().inner_border(),
-                    self.game.track().outer_border(),
-                ],
+                &[game.track().inner_border(), game.track().outer_border()],
             );
             let distance = intersection.map(|intersection_point| {
                 let vec = intersection_point - player.car().coords();
@@ -105,11 +103,23 @@ impl TrainingProcess {
             input[[0, 4 + i]] = distance.map(|x| x / 60.).unwrap_or(10.);
         }
 
+        // include the next couple of checkpoints (relative angle and distance) in the input vector
+        let player = &game.players()[player_idx];
+        let path = &game.track().bezier_path().coords;
+        let base = game.player_progressions()[player_idx].last_checkpoint_idx();
+        for i in 0..3 {
+            let middle_checkpoint = path[(base + 1 + i * 5) % path.len()];
+            let checkpoint_vec = middle_checkpoint - player.car().coords();
+            let relative_angle = checkpoint_vec.angle_to(&player.car().direction());
+            let distance = checkpoint_vec.norm().value();
+            input[[0, 4 + n_angles + i * 2]] = relative_angle / std::f32::consts::PI;
+            input[[0, 4 + n_angles + i * 2 + 1]] = distance / 60.;
+        }
+
         input
     }
 
     fn get_player_decision_from_nn_output(
-        &self,
         player: &Player,
         nn_output: &Array2<f32>,
     ) -> PlayerDecision {
@@ -137,9 +147,10 @@ impl TrainingProcess {
         }; N_PLAYERS];
 
         for (id, player) in self.game.players().iter().enumerate() {
-            let input = self.get_player_input_vector(player);
+            let input = TrainingProcess::get_player_input_vector(&self.game, id);
             let output = self.nns[id].forward(&input);
-            player_decisions[id] = self.get_player_decision_from_nn_output(player, &output);
+            player_decisions[id] =
+                TrainingProcess::get_player_decision_from_nn_output(player, &output);
         }
 
         player_decisions
@@ -212,7 +223,7 @@ impl TrainingProcess {
 
     fn init_new_generation(&mut self) {
         // Initialize a new generation of neural networks
-        let n_to_select = N_PLAYERS / 10;
+        let n_to_select = N_PLAYERS / 15;
         let best_nns = self.select_best_nns(n_to_select);
         self.nns = best_nns.clone();
         let old_winners: Vec<NeuralNetwork> = self
@@ -413,10 +424,10 @@ pub fn run_neuroevolution_training() {
     let camera = Camera::new(SCREEN_WIDTH, SCREEN_HEIGHT, WorldCoords::origin(), 2);
     let mut moving_camera = Camera::new(SCREEN_WIDTH, SCREEN_HEIGHT, WorldCoords::origin(), 6);
 
-    // inject a generation 25 winner neural network to skip early training process
-    training_process.nns[0] = NeuralNetwork::from_ascii(GEN_50_WINNER);
-    training_process.nns[1] = NeuralNetwork::from_ascii(NO_BIAS_GEN_170_WINNER);
-    training_process.nns[2] = NeuralNetwork::from_ascii(NO_BIAS_GEN_130_WINNER);
+    // inject pre trained models to accelerate the training process
+    training_process.nns[0] = NeuralNetwork::from_ascii(GEN_30_WINNER);
+    training_process.nns[1] = NeuralNetwork::from_ascii(GEN_25_WINNER);
+    training_process.nns[2] = NeuralNetwork::from_ascii(GEN_50_WINNER_500_POPULATION);
     training_process.game.mut_players()[0]
         .mut_car()
         .set_color(FST_PLACE_COLOR);

@@ -226,6 +226,16 @@ impl WorldVector {
         // TODO: The dot product of two world vectors returns an area (m^2)
         Meter::new(self.x.0 * other.x.0 + self.y.0 * other.y.0)
     }
+
+    pub fn angle_to(&self, other: &WorldVector) -> f32 {
+        let dot_product: f32 = self.dot(other).0;
+        let norms_product: f32 = self.norm().0 * other.norm().0;
+        if norms_product == 0. {
+            0.
+        } else {
+            (dot_product / norms_product).clamp(-1.0, 1.0).acos()
+        }
+    }
 }
 
 impl Debug for WorldVector {

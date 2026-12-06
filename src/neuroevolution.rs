@@ -16,6 +16,8 @@ use sdl3::{
     ttf,
     video::Window,
 };
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::time::{self, Duration};
 
 const NN_ARCHITECTURE: [usize; 4] = [20, 20, 20, 5];
@@ -27,6 +29,7 @@ const SND_PLACE_COLOR: Color = Color::RGB(183, 192, 191);
 const THR_PLACE_COLOR: Color = Color::RGB(126, 89, 32);
 const LATEST_GEN_WINNERS_COLOR: Color = Color::RGB(0, 255, 0);
 const OTHER_GEN_WINNERS_COLOR: Color = Color::RGB(0, 0, 255);
+const DISPLAYLESS_TRAINING: bool = false;
 
 struct TrainingProcess {
     game_config: GameConfig,
@@ -36,6 +39,7 @@ struct TrainingProcess {
     generation: usize,
     winners_history_generations: usize,
     winners_history: Vec<Vec<NeuralNetwork>>,
+    log_file_path: Option<String>,
 }
 
 impl TrainingProcess {
@@ -52,7 +56,12 @@ impl TrainingProcess {
             generation: 0,
             winners_history_generations: 3,
             winners_history: Vec::new(),
+            log_file_path: None,
         }
+    }
+
+    fn set_log_file_path(&mut self, path: &str) {
+        self.log_file_path = Some(path.to_string());
     }
 
     fn init_new_game(&mut self) {
@@ -244,12 +253,6 @@ impl TrainingProcess {
             .collect();
         self.nns.extend(nns_to_add);
 
-        // Update winners history
-        self.winners_history.push(best_nns);
-        if self.winners_history.len() > self.winners_history_generations {
-            self.winners_history.remove(0);
-        }
-
         // Initialize a new game for the next generation
         self.init_new_game();
         for i in 0..self.nns.len() {
@@ -277,6 +280,27 @@ impl TrainingProcess {
             "Generation {} initialized ({} game ticks).",
             self.generation, self.game_ticks_per_generation
         );
+
+        // log into the file
+        if let Some(log_file_path) = &self.log_file_path {
+            // winners of the generation ordered by score (best first) are logged in the file
+            let mut file = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(log_file_path)
+                .unwrap();
+            // write on each line the ascii representation of best_nns
+            writeln!(file, "Generation {} winners:", self.generation - 1).unwrap();
+            best_nns.iter().for_each(|nn| {
+                writeln!(file, "{}", nn.as_ascii()).unwrap();
+            });
+        }
+
+        // Update winners history
+        self.winners_history.push(best_nns);
+        if self.winners_history.len() > self.winners_history_generations {
+            self.winners_history.remove(0);
+        }
     }
 }
 
@@ -437,6 +461,13 @@ pub fn run_neuroevolution_training() {
     training_process.game.mut_players()[2]
         .mut_car()
         .set_color(THR_PLACE_COLOR);
+    training_process.set_log_file_path("./log/1.log");
+
+    if DISPLAYLESS_TRAINING {
+        loop {
+            training_process.run_generation();
+        }
+    }
 
     // Initialize rendering context and tools
     let sdl_context: sdl3::Sdl = sdl3::init().unwrap();

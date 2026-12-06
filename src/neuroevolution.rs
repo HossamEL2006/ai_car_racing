@@ -275,36 +275,46 @@ fn sigmoid(x: f32) -> f32 {
 
 #[derive(Clone)]
 struct NeuralNetwork {
-    layers: Vec<Array2<f32>>, // TODO: Add biases as well
+    weights: Vec<Array2<f32>>,
+    biases: Vec<Array2<f32>>,
 }
 
 impl NeuralNetwork {
     fn random_normal(architecture: &[usize]) -> Self {
-        let layers = architecture
+        let weights = architecture
             .windows(2)
             .map(|w| Array2::<f32>::random((w[0], w[1]), StandardNormal))
             .collect::<Vec<_>>();
-        Self { layers }
+        let biases = architecture
+            .windows(2)
+            .map(|w| Array2::<f32>::random((1, w[1]), StandardNormal))
+            .collect::<Vec<_>>();
+        Self { weights, biases }
     }
 
     fn forward(&self, input: &Array2<f32>) -> Array2<f32> {
         let mut output = input.clone();
-        for layer in &self.layers {
+        for (layer, bias) in self.weights.iter().zip(&self.biases) {
             output = output.dot(layer);
+            output += bias; // (1, n_out) bias is broadcast over the rows
             output.mapv_inplace(sigmoid);
         }
         output
     }
 
     fn mutate(&mut self, mutation_rate: f32) {
-        for layer in &mut self.layers {
-            layer.mapv_inplace(|x| {
-                if rand::random::<f32>() < mutation_rate {
-                    x + rand::random::<f32>() * 2.0 - 1.0 // Add a random value between -1 and 1
-                } else {
-                    x
-                }
-            });
+        let mutate_value = |x: f32| {
+            if rand::random::<f32>() < mutation_rate {
+                x + rand::random::<f32>() * 2.0 - 1.0 // Add a random value between -1 and 1
+            } else {
+                x
+            }
+        };
+        for layer in &mut self.weights {
+            layer.mapv_inplace(mutate_value);
+        }
+        for bias in &mut self.biases {
+            bias.mapv_inplace(mutate_value);
         }
     }
 
@@ -313,21 +323,26 @@ impl NeuralNetwork {
 
         // extract the architecture of the neural network
         let mut architecture: Vec<String> = self
-            .layers
+            .weights
             .iter()
             .map(|layer| layer.shape()[0].to_string())
             .collect();
-        // FIX: also store the output size of the last layer
-        if let Some(last) = self.layers.last() {
+        if let Some(last) = self.weights.last() {
             architecture.push(last.shape()[1].to_string());
         }
         ascii_representation.push_str(&architecture.join(":"));
 
-        // extract a vector of bytes of each layer
+        // extract a vector of bytes of each layer (weights first, then biases)
         let bytes = self
-            .layers
+            .weights
             .iter()
-            .flat_map(|layer| layer.iter().flat_map(|&weight| weight.to_le_bytes()))
+            .zip(&self.biases)
+            .flat_map(|(layer, bias)| {
+                layer
+                    .iter()
+                    .chain(bias.iter())
+                    .flat_map(|&value| value.to_le_bytes())
+            })
             .collect::<Vec<u8>>();
 
         // convert the bytes to a base64 string
@@ -338,6 +353,12 @@ impl NeuralNetwork {
     }
 
     fn from_ascii(ascii: &str) -> Self {
+        // Strings starting with "#nobias" only contain weights: all biases are set to 0.
+        let (has_biases, ascii) = match ascii.strip_prefix("#nobias") {
+            Some(rest) => (false, rest.trim_start_matches(':')),
+            None => (true, ascii),
+        };
+
         let parts: Vec<&str> = ascii.split(':').collect();
         let architecture: Vec<usize> = parts[0..parts.len() - 1]
             .iter()
@@ -346,7 +367,8 @@ impl NeuralNetwork {
         let base64_string = parts.last().unwrap();
         let bytes = STANDARD.decode(base64_string).unwrap();
 
-        let mut layers = Vec::new();
+        let mut weights = Vec::new();
+        let mut biases = Vec::new();
         let mut offset = 0;
         for window in architecture.windows(2) {
             let layer_size = window[0] * window[1];
@@ -357,11 +379,25 @@ impl NeuralNetwork {
                 .collect();
             let layer_array =
                 Array2::from_shape_vec((window[0], window[1]), layer_weights).unwrap();
-            layers.push(layer_array);
+            weights.push(layer_array);
             offset += layer_size * 4;
+
+            let bias_array = if has_biases {
+                let bias_size = window[1];
+                let bias_bytes = &bytes[offset..offset + bias_size * 4];
+                let bias_values: Vec<f32> = bias_bytes
+                    .chunks_exact(4)
+                    .map(|chunk| f32::from_le_bytes(chunk.try_into().unwrap()))
+                    .collect();
+                offset += bias_size * 4;
+                Array2::from_shape_vec((1, bias_size), bias_values).unwrap()
+            } else {
+                Array2::<f32>::zeros((1, window[1]))
+            };
+            biases.push(bias_array);
         }
 
-        Self { layers }
+        Self { weights, biases }
     }
 }
 
@@ -378,9 +414,9 @@ pub fn run_neuroevolution_training() {
     let mut moving_camera = Camera::new(SCREEN_WIDTH, SCREEN_HEIGHT, WorldCoords::origin(), 6);
 
     // inject a generation 25 winner neural network to skip early training process
-    training_process.nns[0] = NeuralNetwork::from_ascii(GEN_170_WINNER);
-    training_process.nns[1] = NeuralNetwork::from_ascii(GEN_130_WINNER);
-    training_process.nns[2] = NeuralNetwork::from_ascii(GEN_105_WINNER);
+    training_process.nns[0] = NeuralNetwork::from_ascii(GEN_50_WINNER);
+    training_process.nns[1] = NeuralNetwork::from_ascii(NO_BIAS_GEN_170_WINNER);
+    training_process.nns[2] = NeuralNetwork::from_ascii(NO_BIAS_GEN_130_WINNER);
     training_process.game.mut_players()[0]
         .mut_car()
         .set_color(FST_PLACE_COLOR);

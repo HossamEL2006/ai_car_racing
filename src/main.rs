@@ -13,7 +13,7 @@ mod world_objects;
 use crate::{
     game::{Game, GameConfig, PlayerDecision},
     game_window_config::*,
-    neuroevolution::run_neuroevolution_training,
+    neuroevolution::{run_model_controlled_game, run_neuroevolution_training},
     screen_graphic::{
         CacheableScreenGraphic, CircleGUI, DiscGUI, SizedScreenGraphic, TextFont, TextGUI,
     },
@@ -569,5 +569,6 @@ fn run_human_playable_game() {
 
 pub fn main() {
     // run_human_playable_game();
-    run_neuroevolution_training();
+    // run_neuroevolution_training();
+    run_model_controlled_game("./models/071226.model");
 }

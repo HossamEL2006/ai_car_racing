@@ -1,4 +1,5 @@
 use crate::{
+    VSYNC_ENABLED,
     default_game_config::{ENGINE_ACCELERATION, FRICTION_FACTOR, THEORETICAL_MAX_SPEED},
     game::{Game, GameConfig, Player, PlayerDecision},
     pre_trained::*,
@@ -246,7 +247,8 @@ impl TrainingProcess {
 
     fn run_generation(&mut self) {
         println!(
-            "Running generation. Ticks: {} game ticks",
+            "Running generation {}. Ticks: {} game ticks.",
+            self.generation,
             self.game_ticks_per_generation - self.game.game_tick() as usize
         );
         for _ in 0..(self.game_ticks_per_generation - self.game.game_tick() as usize) {
@@ -515,17 +517,17 @@ pub fn run_neuroevolution_training() {
         ..Default::default()
     };
     let game_fps = game_config.dt.recip();
-    // let mut training_process = TrainingProcess::new(N_PLAYERS, game_config);
-    let mut training_process =
-        TrainingProcess::continue_from_log(N_PLAYERS, game_config, "./log/1.log");
+    let mut training_process = TrainingProcess::new(N_PLAYERS, game_config);
+    // let mut training_process =
+    //     TrainingProcess::continue_from_log(N_PLAYERS, game_config, "./log/1.log");
 
     let camera = Camera::new(SCREEN_WIDTH, SCREEN_HEIGHT, WorldCoords::origin(), 2);
     let mut moving_camera = Camera::new(SCREEN_WIDTH, SCREEN_HEIGHT, WorldCoords::origin(), 6);
 
     // inject pre trained models to accelerate the training process
-    // training_process.nns[0] = NeuralNetwork::from_ascii(GEN_100_WINNER_SLOWED_TRAINING);
-    // training_process.nns[1] = NeuralNetwork::from_ascii(GEN_15_WINNER_INJECTED);
-    // training_process.nns[2] = NeuralNetwork::from_ascii(GEN_30_WINNER);
+    // training_process.nns[0] = NeuralNetwork::from_ascii(GEN_250_WINNER_SLOWED_TRAINING);
+    // training_process.nns[1] = NeuralNetwork::from_ascii(GEN_175_WINNER_SLOWED_TRAINING);
+    // training_process.nns[2] = NeuralNetwork::from_ascii(GEN_150_WINNER_SLOWED_TRAINING);
     // training_process.game.mut_players()[0]
     //     .mut_car()
     //     .set_color(FST_PLACE_COLOR);
@@ -535,7 +537,7 @@ pub fn run_neuroevolution_training() {
     // training_process.game.mut_players()[2]
     //     .mut_car()
     //     .set_color(THR_PLACE_COLOR);
-    // training_process.set_log_file_path("./log/1.log");
+    // training_process.set_log_file_path("./full_log.log");
 
     if DISPLAYLESS_TRAINING {
         loop {
@@ -620,6 +622,118 @@ pub fn run_neuroevolution_training() {
         // }
 
         // println!("FPS: {}", 1_000_000 / time.elapsed().as_micros());
+    }
+}
+
+struct ConcensusNNModel {
+    nns: Vec<NeuralNetwork>,
+}
+
+impl ConcensusNNModel {
+    fn new(nns: Vec<NeuralNetwork>) -> Self {
+        Self { nns }
+    }
+
+    fn load_from_file(path: &str) -> Self {
+        // .model files contain, on each line, the ascii representation of a neural network
+        let nns = std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(NeuralNetwork::from_ascii)
+            .collect::<Vec<_>>();
+        Self { nns }
+    }
+
+    fn make_decision(&self, game: &Game, player_idx: usize) -> PlayerDecision {
+        let mut output_sum = Array2::<f32>::zeros((1, NN_ARCHITECTURE.last().copied().unwrap()));
+        let input = &TrainingProcess::get_player_input_vector(game, player_idx);
+        for nn in &self.nns {
+            output_sum = output_sum + nn.forward(input);
+        }
+        let output_avg = output_sum / (self.nns.len() as f32);
+        TrainingProcess::get_player_decision_from_nn_output(
+            &game.players()[player_idx],
+            &output_avg,
+        )
+    }
+}
+
+pub fn run_model_controlled_game(path: &str) {
+    if VSYNC_ENABLED {
+        sdl3::hint::set("SDL_RENDER_VSYNC", "1");
+    }
+
+    let game_config = GameConfig::default();
+    let game_fps = game_config.dt.recip();
+    let mut game = Game::init_game(1, game_config);
+
+    let model = ConcensusNNModel::load_from_file(path);
+
+    let mut moving_camera = Camera::new(
+        SCREEN_WIDTH,
+        SCREEN_HEIGHT,
+        WorldCoords::origin(),
+        (SCREEN_WIDTH as f32 / (game.players()[0].car().length.value() / 0.04)).round() as u32,
+        // car length is 4% of the camera width
+    );
+
+    // Initialize rendering context and tools
+    let sdl_context: sdl3::Sdl = sdl3::init().unwrap();
+    let video_subsystem: sdl3::VideoSubsystem = sdl_context.video().unwrap();
+    let window: Window = video_subsystem
+        .window("Car Racing Game", SCREEN_WIDTH, SCREEN_HEIGHT)
+        .position_centered()
+        .build()
+        .unwrap();
+    let mut canvas = window.into_canvas();
+
+    let texture_creator = canvas.texture_creator();
+    let mut texture_cache: TextureCache<HashableGraphicProps> = TextureCache::new();
+    let ttf_context: ttf::Sdl3TtfContext = ttf::init().unwrap();
+    let text_font: TextFont = TextFont::new(
+        ttf_context
+            .load_font("assets/Basic-Regular.ttf", 25.)
+            .unwrap(),
+        "Basic-Regular",
+    );
+
+    let mut event_pump = sdl_context.event_pump().unwrap();
+
+    'running: loop {
+        let time: time::Instant = time::Instant::now();
+
+        for event in event_pump.poll_iter() {
+            match event {
+                Event::Quit { .. }
+                | Event::KeyDown {
+                    keycode: Some(Keycode::Escape),
+                    ..
+                } => break 'running,
+                _ => (),
+            }
+        }
+
+        let player_decision = model.make_decision(&game, 0);
+        game.mut_players()[0].make_decision(player_decision);
+        game.update();
+
+        moving_camera.set_coords(game.players()[0].car().coords());
+
+        game.render_onto(
+            &moving_camera,
+            &mut canvas,
+            &texture_creator,
+            &mut texture_cache,
+            &text_font,
+        );
+
+        let frame_duration: Duration =
+            Duration::new(0, (1_000_000_000f32 / game_fps).round() as u32);
+        if let Some(remaining_time) = frame_duration.checked_sub(time.elapsed()) {
+            std::thread::sleep(remaining_time);
+        }
+
+        canvas.present();
     }
 }
 

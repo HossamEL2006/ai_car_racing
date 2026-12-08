@@ -625,16 +625,16 @@ pub fn run_neuroevolution_training() {
     }
 }
 
-struct ConcensusNNModel {
+pub struct ConsensusNNModel {
     nns: Vec<NeuralNetwork>,
 }
 
-impl ConcensusNNModel {
-    fn new(nns: Vec<NeuralNetwork>) -> Self {
+impl ConsensusNNModel {
+    pub fn new(nns: Vec<NeuralNetwork>) -> Self {
         Self { nns }
     }
 
-    fn load_from_file(path: &str) -> Self {
+    pub fn load_from_file(path: &str) -> Self {
         // .model files contain, on each line, the ascii representation of a neural network
         let nns = std::fs::read_to_string(path)
             .unwrap()
@@ -644,7 +644,7 @@ impl ConcensusNNModel {
         Self { nns }
     }
 
-    fn make_decision(&self, game: &Game, player_idx: usize) -> PlayerDecision {
+    pub fn make_decision(&self, game: &Game, player_idx: usize) -> PlayerDecision {
         let mut output_sum = Array2::<f32>::zeros((1, NN_ARCHITECTURE.last().copied().unwrap()));
         let input = &TrainingProcess::get_player_input_vector(game, player_idx);
         for nn in &self.nns {
@@ -667,7 +667,7 @@ pub fn run_model_controlled_game(path: &str) {
     let game_fps = game_config.dt.recip();
     let mut game = Game::init_game(1, game_config);
 
-    let model = ConcensusNNModel::load_from_file(path);
+    let model = ConsensusNNModel::load_from_file(path);
 
     let mut moving_camera = Camera::new(
         SCREEN_WIDTH,

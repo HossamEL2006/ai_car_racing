@@ -13,7 +13,7 @@ mod world_objects;
 use crate::{
     game::{Game, GameConfig, PlayerDecision},
     game_window_config::*,
-    neuroevolution::{run_model_controlled_game, run_neuroevolution_training},
+    neuroevolution::{ConsensusNNModel, run_model_controlled_game, run_neuroevolution_training},
     screen_graphic::{
         CacheableScreenGraphic, CircleGUI, DiscGUI, SizedScreenGraphic, TextFont, TextGUI,
     },
@@ -179,7 +179,7 @@ enum PlayerControl {
     Gamepad(Joystick),
     SideJoystick(SideJoystickGUI),
     CenteredJoystick(CenteredJoystick),
-    RustFunction,
+    RustFunction(Box<dyn Fn(&Game, usize) -> PlayerDecision>),
     ExternalFunction,
     None,
 }
@@ -195,7 +195,7 @@ impl PlayerControl {
         }
     }
 
-    fn get_decision(&self) -> PlayerDecision {
+    fn get_decision(&self, game: &Game, player_index: usize) -> PlayerDecision {
         match self {
             PlayerControl::Gamepad(joystick) => {
                 let axis_0: f32 = joystick.axis(0).unwrap_or(0) as f32 / 32768.0;
@@ -215,7 +215,7 @@ impl PlayerControl {
                 direction: centered_joystick.direction.normalized(),
                 accelerate: centered_joystick.acceleration_pressed,
             },
-            PlayerControl::RustFunction => todo!(),
+            PlayerControl::RustFunction(f) => f(game, player_index),
             PlayerControl::ExternalFunction => todo!(),
             PlayerControl::None => PlayerDecision {
                 direction: WorldVector::zero(),
@@ -295,6 +295,13 @@ fn run_human_playable_game() {
         //     Scancode::Space,
         // ))),
     }
+
+    let mut ai_start = false;
+    let consensus_model = ConsensusNNModel::load_from_file("./models/071226.model");
+    let value = PlayerControl::RustFunction(Box::new(move |game: &Game, player_idx: usize| {
+        consensus_model.make_decision(game, player_idx)
+    }));
+    player_controls.push(value);
 
     let game_config = GameConfig::default();
     let game_fps = game_config.dt.recip();
@@ -391,9 +398,26 @@ fn run_human_playable_game() {
         }
 
         // Set Player decisions
-        for (player, player_control) in game.mut_players().iter_mut().zip(&player_controls) {
-            let decision = player_control.get_decision();
-            player.make_decision(decision);
+        for (player_idx, player_control) in player_controls.iter().enumerate() {
+            let decision = player_control.get_decision(&game, player_idx);
+
+            match player_control {
+                PlayerControl::Gamepad(_)
+                | PlayerControl::SideJoystick(_)
+                | PlayerControl::CenteredJoystick(_) => {
+                    if decision.accelerate {
+                        ai_start = true;
+                    }
+                }
+                PlayerControl::RustFunction(_) | PlayerControl::ExternalFunction => {
+                    if !ai_start {
+                        continue;
+                    }
+                }
+                PlayerControl::None => {}
+            }
+
+            game.mut_players()[player_idx].make_decision(decision);
         }
 
         if REGULAR_LOG_PERF {
@@ -562,13 +586,19 @@ fn run_human_playable_game() {
             println!();
         }
 
-        // println!("{:?}", game.player_progressions()[0]);
+        if game.game_tick().is_multiple_of(10) {
+            println!(
+                "lap: {:?}, checkpoint: {:?}",
+                game.player_progressions()[0].lap_count(),
+                game.player_progressions()[0].last_checkpoint_idx()
+            );
+        }
         // println!("{}", texture_cache.len());
     }
 }
 
 pub fn main() {
-    // run_human_playable_game();
+    run_human_playable_game();
     // run_neuroevolution_training();
-    run_model_controlled_game("./models/071226.model");
+    // run_model_controlled_game("./models/071226.model");
 }

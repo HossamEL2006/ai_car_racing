@@ -1,7 +1,7 @@
 import re
 
-INPUT_FILE = "./log/071226.log" # log file
-OUTPUT_FILE = "./models/071226.model"
+INPUT_FILE = "../log/071226.log"  # log file
+OUTPUT_FILE = "../models/071226.model"
 TOP_PER_GENERATION = 25
 TARGET_COUNT = 1000
 
@@ -49,8 +49,7 @@ def main():
     nets = collect_nets(generations, TOP_PER_GENERATION, TARGET_COUNT)
 
     if len(nets) < TARGET_COUNT:
-        print(f"Warning: only {len(nets)} distinct nets found "
-              f"(wanted {TARGET_COUNT}).")
+        print(f"Warning: only {len(nets)} distinct nets found (wanted {TARGET_COUNT}).")
 
     with open(OUTPUT_FILE, "w", encoding="utf-8") as f:
         f.write("\n".join(nets) + "\n")

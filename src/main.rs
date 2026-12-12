@@ -297,15 +297,9 @@ fn run_human_playable_game() {
     }
 
     let mut ai_start = false;
-    let consensus_model = ConsensusNNModel::load_from_file("./models/071226.model");
+    let consensus_model = ConsensusNNModel::load_from_file("./models/071226_distilled02.model");
     let value = PlayerControl::RustFunction(Box::new(move |game: &Game, player_idx: usize| {
-        let time = time::Instant::now();
-        let result = consensus_model.make_decision(game, player_idx);
-        println!(
-            "Consensus model decision time: {} µs",
-            time.elapsed().as_micros()
-        );
-        result
+        consensus_model.make_decision(game, player_idx)
     }));
     player_controls.push(value);
 
@@ -606,5 +600,5 @@ fn run_human_playable_game() {
 pub fn main() {
     run_human_playable_game();
     // run_neuroevolution_training();
-    // run_model_controlled_game("./models/071226.model");
+    // run_model_controlled_game("./models/071226_distilled02.model");
 }

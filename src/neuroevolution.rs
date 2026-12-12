@@ -645,46 +645,44 @@ impl ConsensusNNModel {
     }
 
     pub fn make_decision(&self, game: &Game, player_idx: usize) -> PlayerDecision {
-        let time = time::Instant::now();
-        let mut last_dt = time.elapsed().as_micros();
+        // let time = time::Instant::now();
+        // let mut last_dt = time.elapsed().as_micros();
         let mut output_sum = Array2::<f32>::zeros((1, NN_ARCHITECTURE.last().copied().unwrap()));
-        println!(
-            "Created input vector in {} µs",
-            time.elapsed().as_micros() - last_dt
-        );
-        last_dt = time.elapsed().as_micros();
+        // println!(
+        //     "Created input vector in {} µs",
+        //     time.elapsed().as_micros() - last_dt
+        // );
+        // last_dt = time.elapsed().as_micros();
         let input = &TrainingProcess::get_player_input_vector(game, player_idx);
-        println!(
-            "Computed input vector in {} µs",
-            time.elapsed().as_micros() - last_dt
-        );
-        last_dt = time.elapsed().as_micros();
+        // println!(
+        //     "Computed input vector in {} µs",
+        //     time.elapsed().as_micros() - last_dt
+        // );
+        // last_dt = time.elapsed().as_micros();
         for nn in &self.nns {
             output_sum = output_sum + nn.forward(input);
         }
-        println!(
-            "Computed output sum in {} µs",
-            time.elapsed().as_micros() - last_dt
-        );
-        println!(
-            "    Duration of processing each neural network: {} µs",
-            (time.elapsed().as_micros() - last_dt) / (self.nns.len() as u128)
-        );
-        last_dt = time.elapsed().as_micros();
+        // let tmp = time.elapsed().as_micros() - last_dt;
+        // println!("Computed output sum in {} µs", tmp);
+        // println!(
+        //     "    Duration of processing each neural network: {} µs",
+        //     tmp / (self.nns.len() as u128)
+        // );
+        // last_dt = time.elapsed().as_micros();
         let output_avg = output_sum / (self.nns.len() as f32);
-        println!(
-            "Computed output average in {} µs",
-            time.elapsed().as_micros() - last_dt
-        );
-        last_dt = time.elapsed().as_micros();
+        // println!(
+        //     "Computed output average in {} µs",
+        //     time.elapsed().as_micros() - last_dt
+        // );
+        // last_dt = time.elapsed().as_micros();
         let decision = TrainingProcess::get_player_decision_from_nn_output(
             &game.players()[player_idx],
             &output_avg,
         );
-        println!(
-            "Computed player decision in {} µs",
-            time.elapsed().as_micros() - last_dt
-        );
+        // println!(
+        //     "Computed player decision in {} µs",
+        //     time.elapsed().as_micros() - last_dt
+        // );
         decision
     }
 }

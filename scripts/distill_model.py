@@ -82,10 +82,10 @@ if __name__ == "__main__":
     teachers = load_networks_from_file("../models/071226.model")
     student = distill_networks(
         teachers,
-        steps=1000,
+        steps=3000,
         batch_size=256,
-        student_architecture=[20, 20, 20, 20, 20, 5],
-        lr=1e-2,
+        student_architecture=[20, 10, 10, 10, 10, 5],
+        lr=1e-3,
         input_dist="normal",
         device="cpu",
     )

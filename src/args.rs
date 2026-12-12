@@ -20,7 +20,7 @@ pub enum Commands {
     Train(TrainArgs),
     /// Watch an existing model drive on its own
     Run(RunArgs),
-    /// Race against an existing model yourself
+    /// Race alone or against an existing model yourself
     Play(PlayArgs),
     /// Distil an existing model into a smaller one (runs a Python script)
     Distil(DistilArgs),
@@ -52,9 +52,9 @@ pub struct TrainArgs {
 
 #[derive(Debug, Args)]
 pub struct RunArgs {
-    /// Path to the model file
+    /// Path to a model file (multiple models can be provided)
     #[arg(short, long, value_name = "PATH")]
-    pub model: PathBuf,
+    pub model: Vec<PathBuf>,
     /*
     /// Simulation speed multiplier
     #[arg(long, default_value_t = 1.0)]
@@ -64,9 +64,9 @@ pub struct RunArgs {
 
 #[derive(Debug, Args)]
 pub struct PlayArgs {
-    /// Path to the model file
+    /// Path to a model file (race alone if not provided, multiple models can be provided)
     #[arg(short, long, value_name = "PATH")]
-    pub model: Option<PathBuf>,
+    pub model: Option<Vec<PathBuf>>,
 }
 
 #[derive(Debug, Args)]

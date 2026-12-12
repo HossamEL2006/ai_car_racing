@@ -496,11 +496,20 @@ impl Default for PlayerDecision {
 }
 
 pub struct Player {
+    name: Option<String>,
     car: Car,
     decision: PlayerDecision,
 }
 
 impl Player {
+    pub fn name(&self) -> String {
+        self.name.as_ref().unwrap_or(&"Unnamed Player".into()).to_string()
+    }
+
+    pub fn set_name(&mut self, name: String) {
+        self.name = Some(name);
+    }
+
     pub fn car(&self) -> &Car {
         &self.car
     }
@@ -563,7 +572,7 @@ impl Default for GameConfig {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct PlayerProgression {
     lap_count: usize,
     last_checkpoint_idx: usize, // latest claimed checkpoint
@@ -631,6 +640,7 @@ impl Game {
 
         let players = (0..n_players)
             .map(|_| Player {
+                name: None,
                 car: Car::init(
                     &game_config.car_config,
                     track.starting_point,

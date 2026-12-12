@@ -243,7 +243,7 @@ const DEBUG_PERFORMANCE_LABELS: [&str; 6] = [
     "       Screen Update",
 ];
 
-fn run_human_playable_game(opponent_model_path: Option<String>) {
+fn run_human_playable_game(opponent_model_paths: Option<Vec<String>>) {
     // Initialize SDL
     if VSYNC_ENABLED {
         sdl3::hint::set("SDL_RENDER_VSYNC", "1");
@@ -299,8 +299,9 @@ fn run_human_playable_game(opponent_model_path: Option<String>) {
     }
 
     let mut ai_start = false;
-    let model = opponent_model_path.map(|path| ConsensusNNModel::load_from_file(&path));
-    if let Some(model) = model {
+    let opponent_model_paths = opponent_model_paths.unwrap_or_default();
+    for path in &opponent_model_paths {
+        let model = ConsensusNNModel::load_from_file(path);
         let control =
             PlayerControl::RustFunction(Box::new(move |game: &Game, player_idx: usize| {
                 model.make_decision(game, player_idx)
@@ -311,10 +312,26 @@ fn run_human_playable_game(opponent_model_path: Option<String>) {
     let game_config = GameConfig::default();
     let game_fps = game_config.dt.recip();
     let mut game: Game = Game::init_game(player_controls.len(), game_config);
+
+    let n_ai_models = opponent_model_paths.len();
+    game.mut_players()[0].set_name("You".to_owned());
     for i in 1..player_controls.len() {
-        game.mut_players()[i]
-            .mut_car()
-            .set_color(Color::RGB(0, 0, 255));
+        game.mut_players()[i].mut_car().set_color(Color::RGB(
+            0,
+            255 - (i - 1) as u8 * (255 / n_ai_models as u8),
+            (i - 1) as u8 * (255 / n_ai_models as u8),
+        ));
+        let mut name = opponent_model_paths[i - 1].clone();
+        if let Some(pos) = name.rfind('/') {
+            name = name[pos + 1..].to_string();
+        }
+        if let Some(pos) = name.rfind('\\') {
+            name = name[pos + 1..].to_string();
+        }
+        if let Some(pos) = name.rfind(".model") {
+            name = name[..pos].to_string();
+        }
+        game.mut_players()[i].set_name(name);
     }
 
     // Initialize the cameras
@@ -598,12 +615,34 @@ fn run_human_playable_game(opponent_model_path: Option<String>) {
 
         if game.game_tick().is_multiple_of(10) {
             println!(
-                "lap: {:?}, checkpoint: {:?}",
+                "Your progression: lap: {:?}, checkpoint: {:?}",
                 game.player_progressions()[0].lap_count(),
                 game.player_progressions()[0].last_checkpoint_idx()
             );
+
+            println!("Ranking:");
+            // sort the players by their progression
+            let mut ranking = game
+                .players()
+                .iter()
+                .zip(game.player_progressions().iter())
+                .collect::<Vec<_>>();
+            ranking.sort_by(|(_, a), (_, b)| {
+                b.last_checkpoint_idx()
+                    .partial_cmp(&a.last_checkpoint_idx())
+                    .unwrap()
+            });
+
+            for (i, (player, progression)) in ranking.iter().enumerate() {
+                println!(
+                    "rank {}: {} with lap: {:?}, checkpoint: {:?}",
+                    i + 1,
+                    player.name(),
+                    progression.lap_count(),
+                    progression.last_checkpoint_idx()
+                );
+            }
         }
-        // println!("{}", texture_cache.len());
     }
 }
 
@@ -618,14 +657,21 @@ pub fn main() {
             run_neuroevolution_training(&train_args);
         }
         args::Commands::Run(run_args) => {
-            run_model_controlled_game(&run_args.model.to_string_lossy());
+            run_model_controlled_game(
+                run_args
+                    .model
+                    .iter()
+                    .map(|model| model.to_string_lossy().to_string())
+                    .collect(),
+            );
         }
         args::Commands::Play(play_args) => {
-            run_human_playable_game(
-                play_args
-                    .model
-                    .map(|model| model.to_string_lossy().to_string()),
-            );
+            run_human_playable_game(play_args.model.map(|models| {
+                models
+                    .iter()
+                    .map(|model| model.to_string_lossy().to_string())
+                    .collect()
+            }));
         }
         args::Commands::Distil(distil_args) => {
             todo!("Not implemented yet.");

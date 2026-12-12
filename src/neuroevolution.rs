@@ -675,23 +675,46 @@ impl ConsensusNNModel {
     }
 }
 
-pub fn run_model_controlled_game(path: &str) {
+pub fn run_model_controlled_game(model_paths: Vec<String>) {
     if VSYNC_ENABLED {
         sdl3::hint::set("SDL_RENDER_VSYNC", "1");
     }
 
     let game_config = GameConfig::default();
     let game_fps = game_config.dt.recip();
-    let mut game = Game::init_game(1, game_config);
+    let mut game = Game::init_game(model_paths.len(), game_config);
 
-    let model = ConsensusNNModel::load_from_file(path);
+    let models = model_paths
+        .iter()
+        .map(|path| ConsensusNNModel::load_from_file(path))
+        .collect::<Vec<_>>();
+
+    let n_ai_models = model_paths.len();
+    for (i, model_path) in model_paths.iter().enumerate() {
+        game.mut_players()[i].mut_car().set_color(Color::RGB(
+            0,
+            255 - (i) as u8 * (255 / n_ai_models as u8),
+            (i) as u8 * (255 / n_ai_models as u8),
+        ));
+        let mut name = model_path.clone();
+        if let Some(pos) = name.rfind('/') {
+            name = name[pos + 1..].to_string();
+        }
+        if let Some(pos) = name.rfind('\\') {
+            name = name[pos + 1..].to_string();
+        }
+        if let Some(pos) = name.rfind(".model") {
+            name = name[..pos].to_string();
+        }
+        game.mut_players()[i].set_name(name);
+    }
 
     let mut moving_camera = Camera::new(
         SCREEN_WIDTH,
         SCREEN_HEIGHT,
         WorldCoords::origin(),
-        (SCREEN_WIDTH as f32 / (game.players()[0].car().length.value() / 0.04)).round() as u32,
-        // car length is 4% of the camera width
+        (SCREEN_WIDTH as f32 / (game.players()[0].car().length.value() / 0.03)).round() as u32,
+        // car length is 3% of the camera width
     );
 
     // Initialize rendering context and tools
@@ -730,11 +753,23 @@ pub fn run_model_controlled_game(path: &str) {
             }
         }
 
-        let player_decision = model.make_decision(&game, 0);
-        game.mut_players()[0].make_decision(player_decision);
+        for (i, model) in models.iter().enumerate() {
+            let player_decision = model.make_decision(&game, i);
+            game.mut_players()[i].make_decision(player_decision);
+        }
+
         game.update();
 
-        moving_camera.set_coords(game.players()[0].car().coords());
+        // move camera to the best player
+        let mut best_player_idx = 0;
+        let mut best_progression = game.player_progressions()[0].last_checkpoint_idx();
+        for (id, progression) in game.player_progressions().iter().enumerate() {
+            if progression.last_checkpoint_idx() > best_progression {
+                best_player_idx = id;
+                best_progression = progression.last_checkpoint_idx();
+            }
+        }
+        moving_camera.set_coords(game.players()[best_player_idx].car().coords());
 
         game.render_onto(
             &moving_camera,
@@ -744,13 +779,38 @@ pub fn run_model_controlled_game(path: &str) {
             &text_font,
         );
 
+        canvas.present();
+
         let frame_duration: Duration =
             Duration::new(0, (1_000_000_000f32 / game_fps).round() as u32);
         if let Some(remaining_time) = frame_duration.checked_sub(time.elapsed()) {
             std::thread::sleep(remaining_time);
         }
 
-        canvas.present();
+        if game.game_tick().is_multiple_of(10) {
+            println!("Ranking:");
+            // sort the players by their progression
+            let mut ranking = game
+                .players()
+                .iter()
+                .zip(game.player_progressions().iter())
+                .collect::<Vec<_>>();
+            ranking.sort_by(|(_, a), (_, b)| {
+                b.last_checkpoint_idx()
+                    .partial_cmp(&a.last_checkpoint_idx())
+                    .unwrap()
+            });
+
+            for (i, (player, progression)) in ranking.iter().enumerate() {
+                println!(
+                    "rank {}: {} with lap: {:?}, checkpoint: {:?}",
+                    i + 1,
+                    player.name(),
+                    progression.lap_count(),
+                    progression.last_checkpoint_idx()
+                );
+            }
+        }
     }
 }
 

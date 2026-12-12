@@ -1,4 +1,5 @@
 use crate::game_window_config::{CAR_PRETTY_RENDER, MOUVEMENT_DEBUG};
+use crate::utils::parse_color;
 use crate::{
     game::{Car, Game, Path},
     screen_graphic::{CacheableScreenGraphic, TextFont, TextGUI},
@@ -10,6 +11,10 @@ use sdl3::{
     pixels::Color,
     render::{self, Canvas, RenderTarget},
 };
+use svg::node::element::tag;
+use svg::parser;
+
+const DEFAULT_CAR_COLOR: Color = Color::RGB(225, 6, 0);
 
 // TODO: render a speedometer for the car
 
@@ -67,14 +72,60 @@ impl Car {
         canvas: &mut Canvas<impl RenderTarget>,
     ) -> Result<(), sdl3::Error> {
         let polygon = self.as_rect_polygon();
-        let color = self.color.unwrap_or(Color::RGB(255, 0, 0));
-        polygon
-            .as_graphic(false, color)
-            .render_onto(camera, canvas)
+        let color = self.color.unwrap_or(DEFAULT_CAR_COLOR);
+        polygon.as_graphic(false, color).render_onto(camera, canvas)
     }
 
     pub fn set_color(&mut self, color: Color) {
         self.color = Some(color);
+        self.car_polys = self.load_svg();
+    }
+
+    pub(crate) fn load_svg(&self) -> Vec<(WorldPolygon, Color)> {
+        let svg_path: &str = "assets/f1_car.svg";
+        println!("Loading F1 car SVG from {}", svg_path);
+
+        let mut polygons: Vec<(WorldPolygon, Color)> = Vec::new();
+
+        let mut content = String::new();
+        let svg_iterator = svg::open(svg_path, &mut content).unwrap();
+        for event in svg_iterator {
+            if let parser::Event::Tag(tag::Polygon, _, attributes) = event {
+                let points = attributes.get("points").unwrap();
+                // parse into an sdl3 RGB
+                let parsed_color: Color = attributes
+                    .get("fill")
+                    .and_then(|s| parse_color(s))
+                    .unwrap_or(Color::BLACK);
+                let color = if parsed_color == DEFAULT_CAR_COLOR {
+                    self.color.unwrap_or(parsed_color)
+                } else {
+                    parsed_color
+                };
+                let polygon: WorldPolygon = WorldPolygon::new(
+                    &points
+                        .split_whitespace()
+                        .map(|pair| {
+                            let mut iter = pair.split(',');
+                            (iter.next().unwrap(), iter.next().unwrap())
+                        })
+                        .filter_map(|(s1, s2)| {
+                            let x = s1.parse::<f32>().ok()?;
+                            let y = s2.parse::<f32>().ok()?;
+                            Some(WorldCoords::new(
+                                Meter::new(self.width.value() * x / 200. - self.width.value() / 2.),
+                                Meter::new(
+                                    self.length.value() * y / 500. - self.length.value() / 2.,
+                                ),
+                            ))
+                        })
+                        .collect::<Vec<WorldCoords>>(),
+                );
+                polygons.push((polygon, color));
+            }
+        }
+
+        polygons
     }
 
     pub(crate) fn pretty_render(

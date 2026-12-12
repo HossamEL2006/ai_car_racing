@@ -406,48 +406,6 @@ impl Car {
         WorldPolygon::new(self.corner_coords().as_slice())
     }
 
-    fn load_svg(&self) -> Vec<(WorldPolygon, Color)> {
-        let svg_path: &str = "assets/f1_car.svg";
-        println!("Loading F1 car SVG from {}", svg_path);
-
-        let mut polygons: Vec<(WorldPolygon, Color)> = Vec::new();
-
-        let mut content = String::new();
-        let svg_iterator = svg::open(svg_path, &mut content).unwrap();
-        for event in svg_iterator {
-            if let parser::Event::Tag(tag::Polygon, _, attributes) = event {
-                let points = attributes.get("points").unwrap();
-                // parse into an sdl3 RGB
-                let color: Color = attributes
-                    .get("fill")
-                    .map(|s| parse_color(s).unwrap_or(Color::BLACK))
-                    .unwrap_or(Color::BLACK);
-                let polygon: WorldPolygon = WorldPolygon::new(
-                    &points
-                        .split_whitespace()
-                        .map(|pair| {
-                            let mut iter = pair.split(',');
-                            (iter.next().unwrap(), iter.next().unwrap())
-                        })
-                        .filter_map(|(s1, s2)| {
-                            let x = s1.parse::<f32>().ok()?;
-                            let y = s2.parse::<f32>().ok()?;
-                            Some(WorldCoords::new(
-                                Meter::new(self.width.value() * x / 200. - self.width.value() / 2.),
-                                Meter::new(
-                                    self.length.value() * y / 500. - self.length.value() / 2.,
-                                ),
-                            ))
-                        })
-                        .collect::<Vec<WorldCoords>>(),
-                );
-                polygons.push((polygon, color));
-            }
-        }
-
-        polygons
-    }
-
     fn set_engine_acc(&mut self, acc: WorldVector) {
         self.engine_acc_vector = acc
     }

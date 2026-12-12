@@ -306,6 +306,9 @@ fn run_human_playable_game() {
     let game_config = GameConfig::default();
     let game_fps = game_config.dt.recip();
     let mut game: Game = Game::init_game(player_controls.len(), game_config);
+    game.mut_players()[1]
+        .mut_car()
+        .set_color(Color::RGB(0, 0, 255));
 
     // Initialize the cameras
     let mut cameras = Vec::new();

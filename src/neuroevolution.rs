@@ -2,7 +2,6 @@ use crate::{
     VSYNC_ENABLED,
     default_game_config::{ENGINE_ACCELERATION, FRICTION_FACTOR, THEORETICAL_MAX_SPEED},
     game::{Game, GameConfig, Player, PlayerDecision},
-    pre_trained::*,
     screen_graphic::TextFont,
     texture_cache::{HashableGraphicProps, TextureCache},
     world_objects::{Camera, WorldCoords, WorldPolygon, WorldVector},
@@ -30,7 +29,6 @@ const SND_PLACE_COLOR: Color = Color::RGB(183, 192, 191);
 const THR_PLACE_COLOR: Color = Color::RGB(126, 89, 32);
 const LATEST_GEN_WINNERS_COLOR: Color = Color::RGB(0, 255, 0);
 const OTHER_GEN_WINNERS_COLOR: Color = Color::RGB(0, 0, 255);
-const DISPLAYLESS_TRAINING: bool = false;
 const WINNER_HISTORY_GENERATIONS: usize = 3;
 const TICK_EXTENSION_PER_GENERATION: usize = 30;
 
@@ -137,10 +135,6 @@ impl TrainingProcess {
 
     fn init_new_game(&mut self) {
         self.game = Game::init_game(N_PLAYERS, self.game_config.clone());
-    }
-
-    fn set_game_config(&mut self, game_config: GameConfig) {
-        self.game_config = game_config;
     }
 
     fn set_game_ticks_per_generation(&mut self, ticks: usize) {
@@ -383,7 +377,7 @@ fn sigmoid(x: f32) -> f32 {
 }
 
 #[derive(Clone)]
-struct NeuralNetwork {
+pub struct NeuralNetwork {
     weights: Vec<Array2<f32>>,
     biases: Vec<Array2<f32>>,
 }
@@ -510,40 +504,42 @@ impl NeuralNetwork {
     }
 }
 
-pub fn run_neuroevolution_training() {
+pub fn run_neuroevolution_training(train_args: &crate::args::TrainArgs) {
+    let output = &train_args.output;
+    let resume = &train_args.resume;
+    let generations = train_args.generations; // TODO: Implement infinite training
+    let nodisplay = train_args.nodisplay;
+
     // Initialize the game and neural networks for the players
     let game_config = GameConfig {
         max_skippable_track_portion: 0.1,
         ..Default::default()
     };
-    let game_fps = game_config.dt.recip();
-    let mut training_process = TrainingProcess::new(N_PLAYERS, game_config);
-    // let mut training_process =
-    //     TrainingProcess::continue_from_log(N_PLAYERS, game_config, "./log/1.log");
+    // let game_fps = game_config.dt.recip();
 
-    let camera = Camera::new(SCREEN_WIDTH, SCREEN_HEIGHT, WorldCoords::origin(), 2);
-    let mut moving_camera = Camera::new(SCREEN_WIDTH, SCREEN_HEIGHT, WorldCoords::origin(), 6);
+    // Initialize the training process
+    let mut training_process = if let Some(resume_path) = resume {
+        println!(
+            "Resuming training from log file: {}",
+            resume_path.to_string_lossy()
+        );
+        TrainingProcess::continue_from_log(N_PLAYERS, game_config, &resume_path.to_string_lossy())
+    } else {
+        println!("Starting new training process.");
+        TrainingProcess::new(N_PLAYERS, game_config) // TODO: Add N_PLAYERS as a parameter to the CLI
+    };
+    training_process.set_log_file_path(&output.to_string_lossy());
 
-    // inject pre trained models to accelerate the training process
-    // training_process.nns[0] = NeuralNetwork::from_ascii(GEN_250_WINNER_SLOWED_TRAINING);
-    // training_process.nns[1] = NeuralNetwork::from_ascii(GEN_175_WINNER_SLOWED_TRAINING);
-    // training_process.nns[2] = NeuralNetwork::from_ascii(GEN_150_WINNER_SLOWED_TRAINING);
-    // training_process.game.mut_players()[0]
-    //     .mut_car()
-    //     .set_color(FST_PLACE_COLOR);
-    // training_process.game.mut_players()[1]
-    //     .mut_car()
-    //     .set_color(SND_PLACE_COLOR);
-    // training_process.game.mut_players()[2]
-    //     .mut_car()
-    //     .set_color(THR_PLACE_COLOR);
-    // training_process.set_log_file_path("./full_log.log");
-
-    if DISPLAYLESS_TRAINING {
-        loop {
+    if nodisplay {
+        for _ in 0..generations {
             training_process.run_generation();
         }
+
+        return;
     }
+
+    // Initialize the camera for rendering
+    let mut moving_camera = Camera::new(SCREEN_WIDTH, SCREEN_HEIGHT, WorldCoords::origin(), 6);
 
     // Initialize rendering context and tools
     let sdl_context: sdl3::Sdl = sdl3::init().unwrap();
@@ -566,7 +562,7 @@ pub fn run_neuroevolution_training() {
     );
 
     'running: loop {
-        let time: time::Instant = time::Instant::now();
+        // let time: time::Instant = time::Instant::now();
 
         // Read the events
         let mut event_pump = sdl_context.event_pump().unwrap();
@@ -607,12 +603,6 @@ pub fn run_neuroevolution_training() {
             &text_font,
         );
 
-        // for debug_vector in &debug_vectors[best_player_idx] {
-        //     debug_vector
-        //         .render_onto(&moving_camera, &mut canvas)
-        //         .unwrap();
-        // }
-
         canvas.present();
 
         // let frame_duration: Duration =
@@ -620,8 +610,6 @@ pub fn run_neuroevolution_training() {
         // if let Some(remaining_time) = frame_duration.checked_sub(time.elapsed()) {
         //     std::thread::sleep(remaining_time);
         // }
-
-        // println!("FPS: {}", 1_000_000 / time.elapsed().as_micros());
     }
 }
 

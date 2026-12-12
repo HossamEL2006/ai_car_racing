@@ -1,14 +1,10 @@
 use crate::default_game_config::*;
 use crate::game_window_config::CAR_PRETTY_RENDER;
-use crate::{
-    utils::parse_color,
-    world_objects::{Meter, WorldCoords, WorldPolygon, WorldVector},
-};
+use crate::world_objects::{Meter, WorldCoords, WorldPolygon, WorldVector};
 use rand::{SeedableRng, rngs::StdRng};
 use rand_distr::{Distribution, Normal};
 use sdl3::pixels::Color;
 use std::{f32, iter};
-use svg::{node::element::tag, parser};
 
 #[derive(Clone)]
 pub(crate) struct Path {

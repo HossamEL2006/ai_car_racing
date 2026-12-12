@@ -1,9 +1,9 @@
+mod args;
 mod default_game_config;
 mod game;
 mod game_graphic;
 mod game_window_config;
 mod neuroevolution;
-mod pre_trained;
 mod screen_graphic;
 mod texture_cache;
 mod utils;
@@ -11,6 +11,7 @@ mod world_graphic;
 mod world_objects;
 
 use crate::{
+    args::Cli,
     game::{Game, GameConfig, PlayerDecision},
     game_window_config::*,
     neuroevolution::{ConsensusNNModel, run_model_controlled_game, run_neuroevolution_training},
@@ -19,6 +20,7 @@ use crate::{
     },
     texture_cache::{HashableGraphicProps, TextureCache},
 };
+use clap::Parser;
 use core::f32;
 use sdl3::{
     EventPump,
@@ -241,7 +243,7 @@ const DEBUG_PERFORMANCE_LABELS: [&str; 6] = [
     "       Screen Update",
 ];
 
-fn run_human_playable_game() {
+fn run_human_playable_game(opponent_model_path: Option<String>) {
     // Initialize SDL
     if VSYNC_ENABLED {
         sdl3::hint::set("SDL_RENDER_VSYNC", "1");
@@ -297,18 +299,23 @@ fn run_human_playable_game() {
     }
 
     let mut ai_start = false;
-    let consensus_model = ConsensusNNModel::load_from_file("./models/071226_distilled02.model");
-    let value = PlayerControl::RustFunction(Box::new(move |game: &Game, player_idx: usize| {
-        consensus_model.make_decision(game, player_idx)
-    }));
-    player_controls.push(value);
+    let model = opponent_model_path.map(|path| ConsensusNNModel::load_from_file(&path));
+    if let Some(model) = model {
+        let control =
+            PlayerControl::RustFunction(Box::new(move |game: &Game, player_idx: usize| {
+                model.make_decision(game, player_idx)
+            }));
+        player_controls.push(control);
+    }
 
     let game_config = GameConfig::default();
     let game_fps = game_config.dt.recip();
     let mut game: Game = Game::init_game(player_controls.len(), game_config);
-    game.mut_players()[1]
-        .mut_car()
-        .set_color(Color::RGB(0, 0, 255));
+    for i in 1..player_controls.len() {
+        game.mut_players()[i]
+            .mut_car()
+            .set_color(Color::RGB(0, 0, 255));
+    }
 
     // Initialize the cameras
     let mut cameras = Vec::new();
@@ -601,7 +608,27 @@ fn run_human_playable_game() {
 }
 
 pub fn main() {
-    run_human_playable_game();
+    // run_human_playable_game();
     // run_neuroevolution_training();
     // run_model_controlled_game("./models/071226_distilled02.model");
+
+    let cli = Cli::parse();
+    match cli.command {
+        args::Commands::Train(train_args) => {
+            run_neuroevolution_training(&train_args);
+        }
+        args::Commands::Run(run_args) => {
+            run_model_controlled_game(&run_args.model.to_string_lossy());
+        }
+        args::Commands::Play(play_args) => {
+            run_human_playable_game(
+                play_args
+                    .model
+                    .map(|model| model.to_string_lossy().to_string()),
+            );
+        }
+        args::Commands::Distil(distil_args) => {
+            todo!("Not implemented yet.");
+        }
+    }
 }

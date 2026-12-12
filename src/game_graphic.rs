@@ -19,6 +19,7 @@ const DEFAULT_CAR_COLOR: Color = Color::RGB(225, 6, 0);
 // TODO: render a speedometer for the car
 
 impl Path {
+    #[allow(dead_code)]
     fn render<'tc, T: RenderTarget, U>(
         &self,
         camera: &Camera,
@@ -31,6 +32,7 @@ impl Path {
             .cached_render_onto(camera, canvas, texture_creator, texture_cache)
     }
 
+    #[allow(dead_code)]
     fn render_debug_anchors(
         &self,
         _camera: &Camera,

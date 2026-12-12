@@ -503,7 +503,10 @@ pub struct Player {
 
 impl Player {
     pub fn name(&self) -> String {
-        self.name.as_ref().unwrap_or(&"Unnamed Player".into()).to_string()
+        self.name
+            .as_ref()
+            .unwrap_or(&"Unnamed Player".into())
+            .to_string()
     }
 
     pub fn set_name(&mut self, name: String) {
@@ -535,9 +538,8 @@ pub enum PathConfig {
         path_config: BezierPathConfig,
         seed: Option<u64>,
     },
-    Custom {
-        path: Path,
-    },
+    #[allow(dead_code)] // for personal training
+    Custom { path: Path },
 }
 
 impl Default for PathConfig {
@@ -596,6 +598,7 @@ impl PlayerProgression {
         self.lap_count += 1;
     }
 
+    #[allow(dead_code)] // TODO: Implement a way to play games with limited laps
     pub fn won(&self) -> bool {
         self.won
     }

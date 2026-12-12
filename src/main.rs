@@ -3,6 +3,7 @@ mod default_game_config;
 mod game;
 mod game_graphic;
 mod game_window_config;
+mod neural_network;
 mod neuroevolution;
 mod screen_graphic;
 mod texture_cache;
@@ -155,6 +156,7 @@ struct CenteredJoystick {
 }
 
 impl CenteredJoystick {
+    #[allow(dead_code)] // change code manually to use centered joystick instead of side joystick
     fn new(screen_center_pos: (f32, f32), button: Scancode) -> Self {
         Self {
             screen_center_pos,
@@ -177,11 +179,14 @@ impl CenteredJoystick {
     }
 }
 
+type ModelDecisionFn = Box<dyn Fn(&Game, usize) -> PlayerDecision>;
+
+#[allow(dead_code)] // change code manually to use centered joystick instead of side joystick
 enum PlayerControl {
     Gamepad(Joystick),
     SideJoystick(SideJoystickGUI),
     CenteredJoystick(CenteredJoystick),
-    RustFunction(Box<dyn Fn(&Game, usize) -> PlayerDecision>),
+    RustFunction(ModelDecisionFn),
     ExternalFunction,
     None,
 }
@@ -647,10 +652,6 @@ fn run_human_playable_game(opponent_model_paths: Option<Vec<String>>) {
 }
 
 pub fn main() {
-    // run_human_playable_game();
-    // run_neuroevolution_training();
-    // run_model_controlled_game("./models/071226_distilled02.model");
-
     let cli = Cli::parse();
     match cli.command {
         args::Commands::Train(train_args) => {
@@ -673,7 +674,7 @@ pub fn main() {
                     .collect()
             }));
         }
-        args::Commands::Distil(distil_args) => {
+        args::Commands::Distil(_) => {
             todo!("Not implemented yet.");
         }
     }

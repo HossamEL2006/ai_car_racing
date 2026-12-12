@@ -324,6 +324,7 @@ impl WorldPolygon {
         &mut self.vertices
     }
 
+    #[allow(dead_code)]
     pub fn into_vertices(self) -> Vec<WorldCoords> {
         self.vertices
     }

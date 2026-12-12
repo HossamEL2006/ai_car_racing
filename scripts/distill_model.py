@@ -1,6 +1,6 @@
 import torch
-import torch.nn as nn
 from neuralnet import NeuroevolutionNN, load_networks_from_file
+from torch import nn
 from tqdm import tqdm
 
 
@@ -14,10 +14,10 @@ def distill_networks(
     device: torch.device | str | None = None,
 ) -> NeuroevolutionNN:
     """
-    Distill a list of RustNeuralNetwork teachers into a single RustNeuralNetwork student.
+    Distill a list of NeuroevolutionNN teachers into a single NeuroevolutionNN student.
 
     Args:
-        teachers: Non-empty list of RustNeuralNetwork instances sharing the same input/output dims.
+        teachers: Non-empty list of NeuroevolutionNN instances sharing the same input/output dims.
         student_architecture: Layer sizes for the student. Defaults to matching the first teacher.
         steps: Number of gradient update steps.
         batch_size: Synthetic input samples per training step.

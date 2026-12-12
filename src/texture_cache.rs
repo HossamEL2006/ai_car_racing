@@ -74,6 +74,7 @@ impl<'tc, HashType: Hash + Eq> TextureCache<'tc, HashType> {
         self.texture_cache.get(hash).cloned()
     }
 
+    #[allow(dead_code)]
     pub fn len(&self) -> usize {
         self.texture_cache.len()
     }
